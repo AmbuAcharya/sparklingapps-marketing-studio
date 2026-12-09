@@ -1,0 +1,86 @@
+{
+  "app_id": "demon-dungeon",
+  "notes": "Timestamps matched to https://www.youtube.com/watch?v=O9P-lw27u9U (29.86s, 1920x886).",
+  "clips": [
+    {
+      "id": "01-survive",
+      "start": "00:00:00",
+      "duration": 7,
+      "hook": "How deep can you survive?",
+      "caption": "Descend into the Demon Dungeon. Offline 3D Action RPG on iOS & Android.",
+      "focus": "Intro & Exploration"
+    },
+    {
+      "id": "02-explore-above",
+      "start": "00:00:03",
+      "duration": 6,
+      "hook": "Explore the darkest dungeon",
+      "caption": "New depths every run in The Forgotten Crypt.",
+      "focus": "Top-Down Exploration"
+    },
+    {
+      "id": "03-camera-angles",
+      "start": "00:00:04",
+      "duration": 8,
+      "hook": "Top-down or over-the-shoulder combat?",
+      "caption": "Explore from above or fight up close — switch perspectives anytime.",
+      "focus": "Camera Perspectives"
+    },
+    {
+      "id": "04-demons-shadow",
+      "start": "00:00:07",
+      "duration": 8,
+      "hook": "Demons in every shadow",
+      "caption": "Real-time sword combat, level-ups, and dark fantasy dungeons.",
+      "focus": "Close Combat"
+    },
+    {
+      "id": "05-fire-below",
+      "start": "00:00:15",
+      "duration": 7,
+      "hook": "Fire below. Walk through it.",
+      "caption": "Survive deadly dungeon traps and conquer The Ember Vault.",
+      "focus": "Traps & Survival"
+    },
+    {
+      "id": "06-forge-legend",
+      "start": "00:00:22",
+      "duration": 8,
+      "hook": "Forge your legend — Upgrade your gear",
+      "caption": "Collect bows, swords, armour, and relics to power up your hero.",
+      "focus": "Gear & Upgrades"
+    },
+    {
+      "id": "07-no-internet",
+      "start": "00:00:03",
+      "duration": 12,
+      "hook": "This mobile RPG works without internet",
+      "caption": "Play anywhere. Full 3D dungeon crawler, 100% offline.",
+      "focus": "Offline"
+    },
+    {
+      "id": "08-no-ads",
+      "start": "00:00:07",
+      "duration": 15,
+      "hook": "No ads. Just dungeon crawling.",
+      "caption": "Zero forced ads, zero account walls. Just pure action RPG.",
+      "focus": "No Ads"
+    },
+    {
+      "id": "09-diablo-style",
+      "start": "00:00:03",
+      "duration": 18,
+      "hook": "Looking for a Diablo-style mobile game?",
+      "caption": "Dark fantasy loot, real-time combat, and offline play on iOS & Android.",
+      "focus": "Action RPG"
+    },
+    {
+      "id": "10-full-vertical",
+      "start": "00:00:00",
+      "duration": 29,
+      "hook": "Enter the Demon Dungeon",
+      "caption": "The descent awaits. Available now on iOS App Store and Google Play.",
+      "focus": "Full Vertical Trailer"
+    }
+  ]
+}

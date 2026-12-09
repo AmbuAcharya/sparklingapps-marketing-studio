@@ -1,0 +1,74 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --hud-bg: #03060c;
+  --hud-panel: rgba(7, 14, 26, 0.86);
+  --hud-cyan: #00f0ff;
+  --hud-amber: #ffb020;
+  --hud-crimson: #ff3b5c;
+}
+
+body {
+  background-color: var(--hud-bg);
+  color: #e6f4ff;
+  background-image:
+    radial-gradient(circle at 18% 12%, rgba(0, 240, 255, 0.08), transparent 36%),
+    radial-gradient(circle at 85% 8%, rgba(255, 59, 92, 0.07), transparent 30%),
+    linear-gradient(rgba(0, 240, 255, 0.03) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(0, 240, 255, 0.03) 1px, transparent 1px);
+  background-size: 100% 100%, 100% 100%, 36px 36px, 36px 36px;
+}
+
+.hud-panel {
+  background: var(--hud-panel);
+  border: 1px solid rgba(0, 240, 255, 0.18);
+  box-shadow:
+    inset 0 0 24px rgba(0, 240, 255, 0.03),
+    0 10px 30px rgba(0, 0, 0, 0.45);
+  backdrop-filter: blur(10px);
+}
+
+.hud-panel-ultron {
+  background: rgba(16, 10, 18, 0.88);
+  border: 1px solid rgba(255, 59, 92, 0.28);
+  box-shadow:
+    inset 0 0 24px rgba(255, 59, 92, 0.04),
+    0 10px 30px rgba(0, 0, 0, 0.45);
+  backdrop-filter: blur(10px);
+}
+
+.font-hud {
+  font-family: var(--font-orbitron), ui-sans-serif, system-ui, sans-serif;
+}
+
+.font-telemetry {
+  font-family: var(--font-mono), ui-monospace, SFMono-Regular, monospace;
+}
+
+@keyframes spin-slow {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes spin-reverse {
+  from {
+    transform: rotate(360deg);
+  }
+  to {
+    transform: rotate(0deg);
+  }
+}
+
+.animate-spin-slow {
+  animation: spin-slow 14s linear infinite;
+}
+
+.animate-spin-reverse {
+  animation: spin-reverse 9s linear infinite;
+}

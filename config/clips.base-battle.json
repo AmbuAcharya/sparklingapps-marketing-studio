@@ -1,0 +1,70 @@
+{
+  "app_id": "base-battle",
+  "notes": "Timestamps matched to https://www.youtube.com/watch?v=J0utWConfvM (66.2s, 1920x1080).",
+  "clips": [
+    {
+      "id": "01-valley-fallen",
+      "start": "00:00:00",
+      "duration": 10,
+      "hook": "The valley has fallen under enemy control",
+      "caption": "Establish your base and reclaim the valley in Base Battle. Available now on Google Play.",
+      "focus": "Intro & Lore"
+    },
+    {
+      "id": "02-patton-command",
+      "start": "00:00:10",
+      "duration": 8,
+      "hook": "Supply lines first. Then armour.",
+      "caption": "Take command of Allied Forward Camp and build your war machine.",
+      "focus": "Commander Briefing"
+    },
+    {
+      "id": "03-river-crossing",
+      "start": "00:00:18",
+      "duration": 7,
+      "hook": "Hold the river crossing!",
+      "caption": "Tactical tank & artillery clashes across the valley.",
+      "focus": "Combat"
+    },
+    {
+      "id": "04-base-building",
+      "start": "00:00:25",
+      "duration": 10,
+      "hook": "Keep your supply lines running",
+      "caption": "Build Power Stations, Supply Refineries, Barracks, and War Factories.",
+      "focus": "Base Building"
+    },
+    {
+      "id": "05-raise-an-army",
+      "start": "00:00:35",
+      "duration": 6,
+      "hook": "Raise an army. Deploy M4 Shermans.",
+      "caption": "Roll out M8 Greyhounds, M4 Shermans, and Rifle Squads.",
+      "focus": "Unit Deployment"
+    },
+    {
+      "id": "06-choose-opponent",
+      "start": "00:00:40",
+      "duration": 6,
+      "hook": "Choose your opponent: Rommel, Zhukov, Montgomery...",
+      "caption": "Five nations, four seasons, one valley to hold.",
+      "focus": "Commanders"
+    },
+    {
+      "id": "07-destroy-hq",
+      "start": "00:00:43",
+      "duration": 14,
+      "hook": "Can your tank column destroy the enemy HQ?",
+      "caption": "Lead a full armoured assault and secure the spring offensive!",
+      "focus": "HQ Assault"
+    },
+    {
+      "id": "08-full-showcase",
+      "start": "00:00:18",
+      "duration": 20,
+      "hook": "Base Battle — WWII RTS on Android",
+      "caption": "Build your base, manage supply lines, and command armoured divisions.",
+      "focus": "Full Gameplay"
+    }
+  ]
+}

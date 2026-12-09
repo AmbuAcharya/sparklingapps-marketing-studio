@@ -1,0 +1,61 @@
+{
+  "name": "sparkling-apps-marketing-dashboard",
+  "version": "0.1.0",
+  "private": true,
+  "main": "electron/main.cjs",
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start",
+    "prepare:electron": "node scripts/prepare-electron.mjs",
+    "electron:dev": "ELECTRON_START_URL=http://localhost:3000 electron .",
+    "dist:win": "npm run build && npm run prepare:electron && electron-builder --win",
+    "dist:mac": "npm run build && npm run prepare:electron && electron-builder --mac"
+  },
+  "dependencies": {
+    "lucide-react": "^0.468.0",
+    "next": "^15.1.0",
+    "playwright": "^1.65.2",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "autoprefixer": "^10.4.20",
+    "electron": "^35.0.0",
+    "electron-builder": "^26.0.12",
+    "postcss": "^8.4.49",
+    "tailwindcss": "^3.4.16",
+    "typescript": "^5.7.2"
+  },
+  "build": {
+    "appId": "com.sparklingapps.marketingstudio",
+    "productName": "Sparkling Marketing Studio",
+    "directories": {
+      "output": "dist-desktop"
+    },
+    "files": [
+      "electron/**/*"
+    ],
+    "extraResources": [
+      {
+        "from": ".next/standalone",
+        "to": "standalone"
+      }
+    ],
+    "win": {
+      "target": [
+        "nsis",
+        "portable"
+      ]
+    },
+    "mac": {
+      "target": [
+        "dmg"
+      ],
+      "category": "public.app-category.productivity"
+    }
+  }
+}

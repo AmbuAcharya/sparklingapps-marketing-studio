@@ -1,0 +1,12 @@
+node_modules/
+.next/
+dist-desktop/
+dist/
+*-profile/
+.env.local
+dashboard/.env.local
+dashboard/data/db.json
+dashboard/public/uploads/story-renders/
+dashboard/public/uploads/ig-ready/
+*.zip
+*.log

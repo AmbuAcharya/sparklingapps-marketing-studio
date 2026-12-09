@@ -1,0 +1,110 @@
+{
+  "apps": [
+    {
+      "id": "demon-dungeon",
+      "name": "Demon Dungeon",
+      "studio": "Sparkling Apps",
+      "contact_name": "Martijn van der Spek",
+      "genre": "3D Dark Fantasy Action RPG / Dungeon Crawler",
+      "status": "active",
+      "links": {
+        "ios": "https://apps.apple.com/us/app/demon-dungeon/id6832865258",
+        "android": "https://play.google.com/store/apps/details?id=com.sparklingapps.demondungeon",
+        "trailer": "https://youtu.be/O9P-lw27u9U"
+      },
+      "selling_points": [
+        "Fully offline gameplay (no internet required)",
+        "No advertisements or mandatory account registration",
+        "Dark fantasy 3D dungeon exploration with changing layouts",
+        "Real-time sword and bow combat",
+        "Giant demon boss battles",
+        "Legendary equipment, loot, and character upgrades",
+        "Game controller support",
+        "Top-down and over-the-shoulder camera perspectives"
+      ],
+      "discovery_keywords": [
+        "best offline RPG games for Android",
+        "offline dungeon crawler iOS",
+        "mobile games like Diablo",
+        "mobile RPG without ads",
+        "Android games with controller support",
+        "new dungeon crawler games",
+        "best dark fantasy mobile games",
+        "looking for an offline action RPG",
+        "mobile games without internet",
+        "underrated mobile RPG games"
+      ],
+      "hashtags": [
+        "#DemonDungeon",
+        "#DungeonCrawler",
+        "#MobileGaming",
+        "#OfflineGames",
+        "#ActionRPG",
+        "#IndieGame",
+        "#AndroidGaming",
+        "#iOSGaming"
+      ],
+      "cta_short": "Available on iOS & Android — No Ads, Offline"
+    },
+    {
+      "id": "base-battle",
+      "name": "Base Battle",
+      "studio": "Sparkling Apps",
+      "contact_name": "Martijn van der Spek",
+      "genre": "WWII Real-Time Strategy / Base Builder",
+      "status": "active",
+      "links": {
+        "ios": "",
+        "android": "https://play.google.com/store/apps/developer?id=Sparkling+Apps",
+        "trailer": "https://www.youtube.com/watch?v=J0utWConfvM"
+      },
+      "selling_points": [
+        "Establish your base and manage supply lines (Power Station, Supply Refinery, Barracks, War Factory)",
+        "Deploy M4 Shermans, M8 Greyhounds, and Rifle Squads",
+        "Five nations & four seasons (Spring, Summer, Autumn, Winter)",
+        "Battle iconic commanders (Montgomery, Rommel, Zhukov, Yamashita)"
+      ],
+      "discovery_keywords": [
+        "WWII strategy game Android",
+        "base building RTS mobile game",
+        "offline WW2 tank strategy game"
+      ],
+      "hashtags": [
+        "#BaseBattle",
+        "#WW2Games",
+        "#StrategyGame",
+        "#RTS",
+        "#MobileGaming",
+        "#IndieGame",
+        "#AndroidGaming"
+      ],
+      "cta_short": "Base Battle — Available Now on Google Play"
+    },
+    {
+      "id": "champion-racer",
+      "name": "Champion Racer",
+      "studio": "Sparkling Apps",
+      "contact_name": "Martijn van der Spek",
+      "genre": "Arcade Racing",
+      "status": "template",
+      "links": {
+        "ios": "",
+        "android": "",
+        "trailer": ""
+      },
+      "selling_points": [
+        "Add Champion Racer selling points here"
+      ],
+      "discovery_keywords": [
+        "offline mobile racing game",
+        "arcade racing game Android iOS"
+      ],
+      "hashtags": [
+        "#ChampionRacer",
+        "#MobileRacing",
+        "#IndieGame"
+      ],
+      "cta_short": "Available on iOS & Android"
+    }
+  ]
+}
