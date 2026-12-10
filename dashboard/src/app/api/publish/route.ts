@@ -1,21 +1,10 @@
 import fs from "node:fs";
 import path from "node:path";
 import { NextRequest, NextResponse } from "next/server";
+import { getRuntimeEnv } from "@/lib/env";
 import { callGeminiJson } from "@/lib/gemini";
+import { isPlatformSessionConnected } from "@/lib/shared-browser";
 import { QueueItem, readDb, writeDb } from "@/lib/store";
-
-function hasBrowserProfile(folderName: string): boolean {
-  for (const dir of [folderName, ".social-browser-profile"]) {
-    const profileDir = path.join(process.cwd(), dir);
-    if (
-      fs.existsSync(path.join(profileDir, "Default", "Network", "Cookies")) ||
-      fs.existsSync(path.join(profileDir, "Default", "Cookies"))
-    ) {
-      return true;
-    }
-  }
-  return false;
-}
 
 interface HumanizedCopy {
   facebook: string;
@@ -36,7 +25,7 @@ async function humanizeForPlatforms(
     redditTitle: item.title_or_hook || `${item.app_id} update`,
     redditBody: item.body
   };
-  if (!process.env.GEMINI_API_KEY?.trim()) return fallback;
+  if (!getRuntimeEnv("GEMINI_API_KEY")) return fallback;
 
   const sys =
     `You are a real indie developer/founder at ${studio}. Rewrite the post below into 4 natural, human-written social posts that NEVER sound AI-generated.\n` +
@@ -96,8 +85,8 @@ function resolveMediaFile(mediaUrl?: string): { buffer: Buffer; filename: string
 }
 
 async function publishToFacebook(item: QueueItem) {
-  const pageId = process.env.FACEBOOK_PAGE_ID?.trim();
-  const token = process.env.FACEBOOK_PAGE_ACCESS_TOKEN?.trim();
+  const pageId = getRuntimeEnv("FACEBOOK_PAGE_ID");
+  const token = getRuntimeEnv("FACEBOOK_PAGE_ACCESS_TOKEN");
   if (!pageId || !token) return null;
 
   const media = resolveMediaFile(item.media_url);
@@ -200,8 +189,8 @@ async function uploadToLinkedIn(
 }
 
 async function publishToLinkedIn(item: QueueItem) {
-  const token = process.env.LINKEDIN_ACCESS_TOKEN?.trim();
-  const author = process.env.LINKEDIN_AUTHOR_URN?.trim();
+  const token = getRuntimeEnv("LINKEDIN_ACCESS_TOKEN");
+  const author = getRuntimeEnv("LINKEDIN_AUTHOR_URN");
   if (!token || !author) return null;
 
   const media = resolveMediaFile(item.media_url);
@@ -240,9 +229,10 @@ async function publishToLinkedIn(item: QueueItem) {
 }
 
 export async function POST(req: NextRequest) {
-  const { queue_id, platforms } = (await req.json()) as {
+  const { queue_id, platforms, auto_submit = true } = (await req.json()) as {
     queue_id: string;
     platforms?: string[];
+    auto_submit?: boolean;
   };
 
   const db = readDb();
@@ -269,16 +259,16 @@ export async function POST(req: NextRequest) {
       if (fb) {
         results.facebook = fb;
         mode = "direct";
-      } else if (hasBrowserProfile(".fb-browser-profile")) {
+      } else if (isPlatformSessionConnected("facebook")) {
         db.queue[idx] = { ...db.queue[idx], body: copy.facebook };
         writeDb(db);
         const br = await fetch(`${origin}/api/facebook-browser`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ action: "post_feed", queue_id, auto_submit: true })
+          body: JSON.stringify({ action: "post_feed", queue_id, auto_submit })
         }).then((r) => r.json());
-        if (br.status === "auto_posted") {
-          results.facebook = "browser:auto_posted";
+        if (br.status === "auto_posted" || br.status === "draft_ready") {
+          results.facebook = `browser:${br.status}`;
           mode = "browser";
         } else {
           errors.facebook = br.error || br.message || "Facebook browser did not complete";
@@ -293,17 +283,17 @@ export async function POST(req: NextRequest) {
       if (li) {
         results.linkedin = li;
         mode = "direct";
-      } else if (hasBrowserProfile(".li-browser-profile")) {
+      } else if (isPlatformSessionConnected("linkedin")) {
         const latestDb = readDb();
         latestDb.queue[idx] = { ...latestDb.queue[idx], body: copy.linkedin };
         writeDb(latestDb);
         const br = await fetch(`${origin}/api/linkedin-browser`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ action: "post_company", queue_id, auto_submit: true })
+          body: JSON.stringify({ action: "post_company", queue_id, auto_submit })
         }).then((r) => r.json());
-        if (br.status === "auto_posted") {
-          results.linkedin = "browser:company_auto_posted";
+        if (br.status === "auto_posted" || br.status === "draft_ready") {
+          results.linkedin = `browser:company_${br.status}`;
           if (mode === "simulated") mode = "browser";
         } else {
           errors.linkedin = br.error || br.message || "LinkedIn browser did not complete";
@@ -312,7 +302,7 @@ export async function POST(req: NextRequest) {
     }
 
     // 3. Reddit (Connected Reddit Browser)
-    if (targetPlatforms.includes("reddit") && hasBrowserProfile(".reddit-browser-profile")) {
+    if (targetPlatforms.includes("reddit") && isPlatformSessionConnected("reddit")) {
       const br = await fetch(`${origin}/api/reddit-browser`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -321,11 +311,11 @@ export async function POST(req: NextRequest) {
           queue_id,
           title: copy.redditTitle,
           body_text: copy.redditBody,
-          auto_submit: true
+          auto_submit
         })
       }).then((r) => r.json());
-      if (br.status === "auto_posted") {
-        results.reddit = "browser:reddit_auto_posted";
+      if (br.status === "auto_posted" || br.status === "draft_ready") {
+        results.reddit = `browser:reddit_${br.status}`;
         if (mode === "simulated") mode = "browser";
       } else {
         errors.reddit = br.error || br.message || "Reddit browser did not complete";
@@ -333,7 +323,7 @@ export async function POST(req: NextRequest) {
     }
 
     // 4. Instagram (Connected Instagram Browser)
-    if (targetPlatforms.includes("instagram") && hasBrowserProfile(".ig-browser-profile")) {
+    if (targetPlatforms.includes("instagram") && isPlatformSessionConnected("instagram")) {
       const br = await fetch(`${origin}/api/instagram-browser`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -341,19 +331,19 @@ export async function POST(req: NextRequest) {
           action: "post_instagram",
           queue_id,
           caption: copy.instagram,
-          auto_submit: true
+          auto_submit
         })
       }).then((r) => r.json());
-      if (br.status === "auto_posted") {
-        results.instagram = "browser:ig_auto_posted";
+      if (br.status === "auto_posted" || br.status === "draft_ready") {
+        results.instagram = `browser:ig_${br.status}`;
         if (mode === "simulated") mode = "browser";
       } else {
         errors.instagram = br.error || br.message || "Instagram browser did not complete";
       }
     }
 
-    const ayrshareKey = process.env.AYRSHARE_API_KEY?.trim();
-    const webhookUrl = process.env.SOCIAL_WEBHOOK_URL?.trim();
+    const ayrshareKey = getRuntimeEnv("AYRSHARE_API_KEY");
+    const webhookUrl = getRuntimeEnv("SOCIAL_WEBHOOK_URL");
 
     if (mode === "simulated" && ayrshareKey) {
       const res = await fetch("https://api.ayrshare.com/api/post", {
@@ -407,8 +397,8 @@ export async function POST(req: NextRequest) {
   finalDb.queue[idx] = {
     ...finalDb.queue[idx],
     platforms: targetPlatforms,
-    status: "published",
-    published_at: new Date().toISOString(),
+    status: auto_submit ? "published" : finalDb.queue[idx].status,
+    published_at: auto_submit ? new Date().toISOString() : finalDb.queue[idx].published_at,
     publish_results: { ...(finalDb.queue[idx].publish_results || {}), ...results }
   };
   writeDb(finalDb);

@@ -1,11 +1,8 @@
-import fs from "node:fs";
-import path from "node:path";
 import { NextRequest, NextResponse } from "next/server";
-import { getRuntimeRoot } from "@/lib/paths";
+import { getRuntimeEnv, readEnvLocal, writeEnvLocal } from "@/lib/env";
+import { isPlatformSessionConnected } from "@/lib/shared-browser";
 import { readDb, writeDb } from "@/lib/store";
 import type { IntegrationDetail } from "@/types/dashboard";
-
-const ENV_LOCAL_PATH = path.join(getRuntimeRoot(), ".env.local");
 
 const ALLOWED_KEYS = new Set([
   "GEMINI_API_KEY",
@@ -18,65 +15,8 @@ const ALLOWED_KEYS = new Set([
   "SOCIAL_WEBHOOK_URL"
 ]);
 
-function hasProfileCookies(folderName: string): boolean {
-  for (const dir of [folderName, ".social-browser-profile"]) {
-    const profileDir = path.join(getRuntimeRoot(), dir);
-    if (
-      fs.existsSync(path.join(profileDir, "Default", "Network", "Cookies")) ||
-      fs.existsSync(path.join(profileDir, "Default", "Cookies"))
-    ) {
-      return true;
-    }
-  }
-  return false;
-}
-
-function hasFacebookBrowserSession(): boolean {
-  return hasProfileCookies(".fb-browser-profile");
-}
-
-function hasLinkedInBrowserSession(): boolean {
-  return hasProfileCookies(".li-browser-profile");
-}
-
-function hasRedditBrowserSession(): boolean {
-  return hasProfileCookies(".reddit-browser-profile");
-}
-
-function hasInstagramBrowserSession(): boolean {
-  return hasProfileCookies(".ig-browser-profile");
-}
-
-function readEnvLocal(): Record<string, string> {
-  const out: Record<string, string> = {};
-  if (!fs.existsSync(ENV_LOCAL_PATH)) return out;
-  const lines = fs.readFileSync(ENV_LOCAL_PATH, "utf-8").split(/\r?\n/);
-  for (const line of lines) {
-    const trimmed = line.trim();
-    if (!trimmed || trimmed.startsWith("#")) continue;
-    const eq = trimmed.indexOf("=");
-    if (eq <= 0) continue;
-    const k = trimmed.slice(0, eq).trim();
-    const v = trimmed.slice(eq + 1).trim().replace(/^["']|["']$/g, "");
-    out[k] = v;
-  }
-  return out;
-}
-
-function writeEnvLocal(map: Record<string, string>) {
-  const lines = Object.entries(map)
-    .filter(([, v]) => v.trim().length > 0)
-    .map(([k, v]) => `${k}=${v}`);
-  fs.writeFileSync(ENV_LOCAL_PATH, lines.join("\n") + (lines.length ? "\n" : ""), "utf-8");
-}
-
 function getEffectiveEnv(key: string): string {
-  const local = readEnvLocal();
-  if (local[key]?.trim()) {
-    process.env[key] = local[key].trim();
-    return local[key].trim();
-  }
-  return process.env[key]?.trim() || "";
+  return getRuntimeEnv(key);
 }
 
 async function validateGemini(): Promise<IntegrationDetail> {
@@ -177,10 +117,10 @@ async function buildIntegrationStatus() {
     gemini: gemini.status === "online",
     brave: brave.status === "online",
     facebook: facebook.status === "online",
-    fbBrowser: hasFacebookBrowserSession(),
-    liBrowser: hasLinkedInBrowserSession(),
-    redditBrowser: hasRedditBrowserSession(),
-    igBrowser: hasInstagramBrowserSession(),
+    fbBrowser: isPlatformSessionConnected("facebook"),
+    liBrowser: isPlatformSessionConnected("linkedin"),
+    redditBrowser: isPlatformSessionConnected("reddit"),
+    igBrowser: isPlatformSessionConnected("instagram"),
     linkedinCompanyUrl: db.linkedin_company_url || "",
     linkedin: linkedin.status === "online",
     ayrshare: ayrshare.status === "online",

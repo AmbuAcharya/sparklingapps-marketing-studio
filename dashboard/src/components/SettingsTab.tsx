@@ -53,12 +53,12 @@ const CARD_CONFIGS: IntegrationCardConfig[] = [
   {
     id: "gemini",
     name: "Gemini AI Core (COPY-01 & FORGE-03)",
-    note: "Required for AI copywriting, storyline direction, image generation & Omni 1.2 Flash video.",
+    note: "Required: get your own Gemini API key from Google AI Studio (aistudio.google.com/apikey) to generate posts and images.",
     fields: [
       {
         envKey: "GEMINI_API_KEY",
         label: "GEMINI_API_KEY",
-        placeholder: "Paste new Gemini API key (never shown)"
+        placeholder: "Paste your own Gemini API key (AIza...)"
       }
     ]
   },

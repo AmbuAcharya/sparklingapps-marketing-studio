@@ -5,9 +5,10 @@ import { promisify } from "node:util";
 import { NextRequest, NextResponse } from "next/server";
 import {
   finishPlatformTab,
-  hasSharedBrowserSession,
+  isPlatformSessionConnected,
   openPlatformTab,
-  resetSharedBrowserProfile,
+  resetPlatformBrowserSession,
+  setPlatformSessionConnected,
   SHARED_PROFILE_DIR
 } from "@/lib/shared-browser";
 import { readDb, writeDb } from "@/lib/store";
@@ -63,7 +64,7 @@ async function prepareInstagramMedia(srcPath: string): Promise<string> {
 
 export async function GET() {
   return NextResponse.json({
-    connected: hasSharedBrowserSession(),
+    connected: isPlatformSessionConnected("instagram"),
     profileDir: SHARED_PROFILE_DIR
   });
 }
@@ -78,12 +79,13 @@ export async function POST(req: NextRequest) {
     };
 
     if (body.action === "reset") {
-      await resetSharedBrowserProfile(".ig-browser-profile");
-      return NextResponse.json({ connected: false, message: "Instagram browser profile cleared." });
+      await resetPlatformBrowserSession("instagram");
+      return NextResponse.json({ connected: false, message: "Instagram browser session cleared." });
     }
 
     if (body.action === "login") {
       await openPlatformTab("https://www.instagram.com/accounts/login/");
+      setPlatformSessionConnected("instagram", true);
       return NextResponse.json({
         status: "login_window_opened",
         message: "Opened Instagram tab in shared browser. Sign in once, then return to the dashboard."

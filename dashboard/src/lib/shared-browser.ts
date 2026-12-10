@@ -3,7 +3,103 @@ import path from "node:path";
 import { BrowserContext, chromium, Page } from "playwright";
 import { getRuntimeRoot } from "@/lib/paths";
 
+export type SocialPlatform = "facebook" | "linkedin" | "instagram" | "reddit";
+
 export const SHARED_PROFILE_DIR = path.join(getRuntimeRoot(), ".social-browser-profile");
+const SESSIONS_STATE_PATH = path.join(getRuntimeRoot(), "data", "social-sessions.json");
+
+const PLATFORM_DOMAINS: Record<SocialPlatform, string[]> = {
+  facebook: ["facebook.com", "fb.com", "messenger.com"],
+  linkedin: ["linkedin.com"],
+  instagram: ["instagram.com"],
+  reddit: ["reddit.com", "redd.it"]
+};
+
+interface SocialSessionsState {
+  connected: Record<SocialPlatform, boolean>;
+  pendingClear: SocialPlatform[];
+}
+
+function defaultState(): SocialSessionsState {
+  return {
+    connected: {
+      facebook: false,
+      linkedin: false,
+      instagram: false,
+      reddit: false
+    },
+    pendingClear: []
+  };
+}
+
+function readSessionsState(): SocialSessionsState {
+  try {
+    if (fs.existsSync(SESSIONS_STATE_PATH)) {
+      const raw = JSON.parse(fs.readFileSync(SESSIONS_STATE_PATH, "utf-8")) as Partial<SocialSessionsState>;
+      return {
+        connected: {
+          facebook: Boolean(raw.connected?.facebook),
+          linkedin: Boolean(raw.connected?.linkedin),
+          instagram: Boolean(raw.connected?.instagram),
+          reddit: Boolean(raw.connected?.reddit)
+        },
+        pendingClear: Array.isArray(raw.pendingClear) ? raw.pendingClear : []
+      };
+    }
+  } catch {
+    // ignore corrupt state file
+  }
+  return defaultState();
+}
+
+function writeSessionsState(state: SocialSessionsState): void {
+  fs.mkdirSync(path.dirname(SESSIONS_STATE_PATH), { recursive: true });
+  fs.writeFileSync(SESSIONS_STATE_PATH, JSON.stringify(state, null, 2), "utf-8");
+}
+
+export function isPlatformSessionConnected(platform: SocialPlatform): boolean {
+  const state = readSessionsState();
+  return Boolean(state.connected[platform]);
+}
+
+export function setPlatformSessionConnected(platform: SocialPlatform, connected: boolean): void {
+  const state = readSessionsState();
+  state.connected[platform] = connected;
+  if (connected) {
+    state.pendingClear = state.pendingClear.filter((p) => p !== platform);
+  }
+  writeSessionsState(state);
+}
+
+async function clearPlatformCookiesOnContext(
+  context: BrowserContext,
+  platform: SocialPlatform
+): Promise<void> {
+  const domains = PLATFORM_DOMAINS[platform];
+  try {
+    for (const domain of domains) {
+      await context.clearCookies({ domain });
+    }
+  } catch {
+    // ignore cookie clear errors
+  }
+
+  // Close any open tabs belonging to this platform
+  for (const page of context.pages()) {
+    try {
+      const url = page.url();
+      if (domains.some((d) => url.includes(d))) {
+        if (context.pages().length > 1) {
+          await page.close();
+        } else {
+          await page.goto("about:blank");
+        }
+      }
+    } catch {
+      // ignore
+    }
+  }
+}
 
 declare global {
   // eslint-disable-next-line no-var
@@ -12,24 +108,6 @@ declare global {
 
 function seedSharedProfileIfNeeded() {
   if (fs.existsSync(SHARED_PROFILE_DIR)) return;
-  const legacyDirs = [
-    ".fb-browser-profile",
-    ".li-browser-profile",
-    ".ig-browser-profile",
-    ".reddit-browser-profile"
-  ]
-    .map((d) => path.join(getRuntimeRoot(), d))
-    .filter((d) => fs.existsSync(d))
-    .sort((a, b) => fs.statSync(b).mtimeMs - fs.statSync(a).mtimeMs);
-
-  if (legacyDirs.length > 0) {
-    try {
-      fs.cpSync(legacyDirs[0], SHARED_PROFILE_DIR, { recursive: true });
-      return;
-    } catch {
-      // fall through to fresh dir
-    }
-  }
   fs.mkdirSync(SHARED_PROFILE_DIR, { recursive: true });
 }
 
@@ -81,6 +159,16 @@ export async function getSharedBrowserContext(): Promise<BrowserContext> {
     }
   });
 
+  // Apply any deferred per-platform cookie resets
+  const state = readSessionsState();
+  if (state.pendingClear.length > 0) {
+    for (const p of state.pendingClear) {
+      await clearPlatformCookiesOnContext(context, p);
+    }
+    state.pendingClear = [];
+    writeSessionsState(state);
+  }
+
   globalThis.__sharedSocialContext = context;
   return context;
 }
@@ -106,6 +194,39 @@ export async function finishPlatformTab(context: BrowserContext, page: Page): Pr
   }
 }
 
+export async function resetPlatformBrowserSession(platform: SocialPlatform): Promise<void> {
+  const state = readSessionsState();
+  state.connected[platform] = false;
+
+  if (globalThis.__sharedSocialContext) {
+    try {
+      await clearPlatformCookiesOnContext(globalThis.__sharedSocialContext, platform);
+    } catch {
+      // ignore
+    }
+  } else if (!state.pendingClear.includes(platform)) {
+    state.pendingClear.push(platform);
+  }
+
+  const anyStillConnected = Object.values(state.connected).some(Boolean);
+  if (!anyStillConnected) {
+    if (globalThis.__sharedSocialContext) {
+      try {
+        await globalThis.__sharedSocialContext.close();
+      } catch {
+        // ignore
+      }
+      globalThis.__sharedSocialContext = null;
+    }
+    if (fs.existsSync(SHARED_PROFILE_DIR)) {
+      fs.rmSync(SHARED_PROFILE_DIR, { recursive: true, force: true });
+    }
+    state.pendingClear = [];
+  }
+
+  writeSessionsState(state);
+}
+
 export async function resetSharedBrowserProfile(legacyFolderName?: string): Promise<void> {
   if (globalThis.__sharedSocialContext) {
     try {
@@ -119,9 +240,10 @@ export async function resetSharedBrowserProfile(legacyFolderName?: string): Prom
     fs.rmSync(SHARED_PROFILE_DIR, { recursive: true, force: true });
   }
   if (legacyFolderName) {
-    const legacy = path.join(process.cwd(), legacyFolderName);
+    const legacy = path.join(getRuntimeRoot(), legacyFolderName);
     if (fs.existsSync(legacy)) {
       fs.rmSync(legacy, { recursive: true, force: true });
     }
   }
+  writeSessionsState(defaultState());
 }

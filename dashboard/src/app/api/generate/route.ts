@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { NextRequest, NextResponse } from "next/server";
+import { getRuntimeEnv } from "@/lib/env";
 import { callGeminiJson } from "@/lib/gemini";
 import { QueueItem, readDb, writeDb } from "@/lib/store";
 
@@ -55,6 +56,17 @@ function getAvailableMediaForApp(
 }
 
 export async function POST(req: NextRequest) {
+  const apiKey = getRuntimeEnv("GEMINI_API_KEY");
+  if (!apiKey) {
+    return NextResponse.json(
+      {
+        error:
+          "Gemini API key is required to generate posts. Get your own key at https://aistudio.google.com/apikey and save it in Neural Links (Settings)."
+      },
+      { status: 400 }
+    );
+  }
+
   const { app_id, count = 5 } = (await req.json()) as { app_id: string; count?: number };
   const db = readDb();
   const app = db.apps.find((a) => a.id === app_id);
@@ -74,6 +86,16 @@ export async function POST(req: NextRequest) {
 
   const userPrompt = `iOS: ${app.links.ios || "none"}\nAndroid: ${app.links.android || "none"}\nTrailer: ${app.links.trailer || "none"}`;
   const ai = await callGeminiJson<GeneratedPosts>(systemPrompt, userPrompt);
+  if (!ai.data?.posts?.length) {
+    return NextResponse.json(
+      {
+        error:
+          ai.error ||
+          "Gemini could not generate posts. Check your GEMINI_API_KEY in Neural Links (Settings)."
+      },
+      { status: 502 }
+    );
+  }
 
   const linkBlock = [
     app.links.ios?.trim() ? `App Store: ${app.links.ios.trim()}` : "",
@@ -111,7 +133,7 @@ export async function POST(req: NextRequest) {
     }
   ];
 
-  const posts = ai.data?.posts?.length ? ai.data.posts : fallbackPosts.slice(0, count);
+  const posts = ai.data.posts;
   const availableMedia = getAvailableMediaForApp(app.id);
   const now = new Date().toISOString();
 

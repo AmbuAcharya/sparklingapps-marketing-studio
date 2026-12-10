@@ -1,13 +1,19 @@
+import { getRuntimeEnv } from "@/lib/env";
+
 export async function callGeminiJson<T>(
   systemPrompt: string,
   userPrompt: string
 ): Promise<{ data: T | null; mode: "live" | "demo"; error?: string }> {
-  const apiKey = process.env.GEMINI_API_KEY?.trim();
+  const apiKey = getRuntimeEnv("GEMINI_API_KEY");
   if (!apiKey) {
-    return { data: null, mode: "demo" };
+    return {
+      data: null,
+      mode: "demo",
+      error: "GEMINI_API_KEY is missing. Add your own Gemini API key in Neural Links (Settings)."
+    };
   }
 
-  const model = process.env.GEMINI_MODEL?.trim() || "gemini-3.5-flash-lite";
+  const model = getRuntimeEnv("GEMINI_MODEL") || "gemini-3.5-flash-lite";
 
   try {
     const res = await fetch(

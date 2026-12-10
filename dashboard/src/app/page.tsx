@@ -94,6 +94,24 @@ export default function DashboardPage() {
   });
 
   const [fbBrowserAutoSubmit, setFbBrowserAutoSubmit] = useState(false);
+
+  useEffect(() => {
+    try {
+      const saved = localStorage.getItem("sparkling_auto_post");
+      if (saved === "true") setFbBrowserAutoSubmit(true);
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  const handleToggleAutoPost = useCallback((next: boolean) => {
+    setFbBrowserAutoSubmit(next);
+    try {
+      localStorage.setItem("sparkling_auto_post", String(next));
+    } catch {
+      // ignore
+    }
+  }, []);
   const [busy, setBusy] = useState<string | null>(null);
   const [clipLog, setClipLog] = useState<string>("");
   const [banner, setBanner] = useState<string | null>(null);
@@ -177,21 +195,27 @@ export default function DashboardPage() {
     setAgentState("COPY-01", "EXECUTING", `Synthesizing 5 posts for ${activeTargetAppId}...`);
     pushLog("COPY-01", "info", `Generating 5 promotional payloads for ${activeTargetAppId}...`);
 
-    const res = await fetch("/api/generate", {
+    const rawRes = await fetch("/api/generate", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ app_id: activeTargetAppId, count: 5 })
-    }).then((r) => r.json());
+    });
+    const res = await rawRes.json();
 
     setBusy(null);
+    if (!rawRes.ok || res.error) {
+      const errMsg =
+        res.error || "Gemini API key is required. Add your own key in Neural Links (Settings).";
+      setAgentState("COPY-01", "ALERT", errMsg);
+      pushLog("COPY-01", "error", errMsg);
+      setBanner(errMsg);
+      return;
+    }
+
     const count = res.added_count || 0;
     setAgentState("COPY-01", "COMPLETE", `Queued ${count} payloads (${res.mode || "ai"})`);
     pushLog("COPY-01", "success", `Queued ${count} posts via ${res.mode || "gemini"}.`);
-    setBanner(
-      res.mode === "live"
-        ? `COPY-01 generated ${count} live Gemini posts.`
-        : `COPY-01 generated ${count} template posts (${res.warning || "set GEMINI_API_KEY in .env.local for live AI"}).`
-    );
+    setBanner(`COPY-01 generated ${count} live Gemini posts.`);
     await refreshAll();
   }
 
@@ -329,7 +353,8 @@ export default function DashboardPage() {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         queue_id: item.queue_id,
-        platforms: item.platforms || ["facebook", "linkedin"]
+        platforms: item.platforms || ["facebook", "linkedin"],
+        auto_submit: fbBrowserAutoSubmit
       })
     }).then((r) => r.json());
 
@@ -362,7 +387,8 @@ export default function DashboardPage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           queue_id: item.queue_id,
-          platforms: item.platforms || ["facebook", "linkedin"]
+          platforms: item.platforms || ["facebook", "linkedin"],
+          auto_submit: fbBrowserAutoSubmit
         })
       }).then((r) => r.json());
       if (!res.error) count++;
@@ -921,7 +947,7 @@ export default function DashboardPage() {
             integrations={integrations}
             busy={busy}
             fbBrowserAutoSubmit={fbBrowserAutoSubmit}
-            setFbBrowserAutoSubmit={setFbBrowserAutoSubmit}
+            setFbBrowserAutoSubmit={handleToggleAutoPost}
             onGenerateBatch={handleGeneratePosts}
             onPublishAllApproved={handlePublishAllApproved}
             onComposePost={handleComposePost}

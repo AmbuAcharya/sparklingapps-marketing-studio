@@ -3,9 +3,10 @@ import path from "node:path";
 import { NextRequest, NextResponse } from "next/server";
 import {
   finishPlatformTab,
-  hasSharedBrowserSession,
+  isPlatformSessionConnected,
   openPlatformTab,
-  resetSharedBrowserProfile,
+  resetPlatformBrowserSession,
+  setPlatformSessionConnected,
   SHARED_PROFILE_DIR
 } from "@/lib/shared-browser";
 import { readDb, writeDb } from "@/lib/store";
@@ -35,7 +36,7 @@ function resolveDiskMediaPath(mediaUrl?: string): string | null {
 
 export async function GET() {
   return NextResponse.json({
-    connected: hasSharedBrowserSession(),
+    connected: isPlatformSessionConnected("facebook"),
     profileDir: SHARED_PROFILE_DIR
   });
 }
@@ -50,12 +51,13 @@ export async function POST(req: NextRequest) {
     };
 
     if (body.action === "reset") {
-      await resetSharedBrowserProfile(".fb-browser-profile");
-      return NextResponse.json({ connected: false, message: "Facebook browser profile cleared." });
+      await resetPlatformBrowserSession("facebook");
+      return NextResponse.json({ connected: false, message: "Facebook browser session cleared." });
     }
 
     if (body.action === "login") {
       await openPlatformTab("https://www.facebook.com/");
+      setPlatformSessionConnected("facebook", true);
 
       return NextResponse.json({
         status: "login_window_opened",

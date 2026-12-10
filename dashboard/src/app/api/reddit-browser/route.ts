@@ -1,16 +1,17 @@
 import { NextRequest, NextResponse } from "next/server";
 import {
   finishPlatformTab,
-  hasSharedBrowserSession,
+  isPlatformSessionConnected,
   openPlatformTab,
-  resetSharedBrowserProfile,
+  resetPlatformBrowserSession,
+  setPlatformSessionConnected,
   SHARED_PROFILE_DIR
 } from "@/lib/shared-browser";
 import { readDb, writeDb } from "@/lib/store";
 
 export async function GET() {
   return NextResponse.json({
-    connected: hasSharedBrowserSession(),
+    connected: isPlatformSessionConnected("reddit"),
     profileDir: SHARED_PROFILE_DIR
   });
 }
@@ -27,12 +28,13 @@ export async function POST(req: NextRequest) {
     };
 
     if (body.action === "reset") {
-      await resetSharedBrowserProfile(".reddit-browser-profile");
-      return NextResponse.json({ connected: false, message: "Reddit browser profile cleared." });
+      await resetPlatformBrowserSession("reddit");
+      return NextResponse.json({ connected: false, message: "Reddit browser session cleared." });
     }
 
     if (body.action === "login") {
       await openPlatformTab("https://www.reddit.com/login/");
+      setPlatformSessionConnected("reddit", true);
       return NextResponse.json({
         status: "login_window_opened",
         message: "Opened Reddit tab in shared browser. Sign in once, then return to dashboard."

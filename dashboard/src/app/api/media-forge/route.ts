@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { promisify } from "node:util";
 import { NextRequest, NextResponse } from "next/server";
+import { getRuntimeEnv } from "@/lib/env";
 import { renderWithHyperFrames, runAppPromoDirector } from "@/lib/hyperframes-forge";
 import { readDb } from "@/lib/store";
 
@@ -185,7 +186,7 @@ async function analyzeReferencesWithGemini(
   aspect: string,
   cta: string
 ): Promise<StorylineAnalysis> {
-  const model = process.env.GEMINI_MODEL?.trim() || "gemini-3.5-flash-lite";
+  const model = getRuntimeEnv("GEMINI_MODEL") || "gemini-3.5-flash-lite";
   const parts: Array<Record<string, unknown>> = [];
 
   for (const p of refPaths.slice(0, 6)) {
@@ -280,7 +281,7 @@ async function generateGeminiPromoImage(
   promptText: string
 ): Promise<{ buffer: Buffer; ext: string; model: string }> {
   const modelsToTry = [
-    process.env.GEMINI_IMAGE_MODEL?.trim() || "gemini-3.1-flash-lite-image",
+    getRuntimeEnv("GEMINI_IMAGE_MODEL") || "gemini-3.1-flash-lite-image",
     "gemini-2.5-flash-image"
   ];
 
@@ -387,7 +388,7 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const apiKey = process.env.GEMINI_API_KEY?.trim();
+    const apiKey = getRuntimeEnv("GEMINI_API_KEY");
     const gameName = app?.name || appId;
     const hasAndroid = Boolean((body.android_url !== undefined ? body.android_url : app?.links?.android)?.trim());
   const hasIos = Boolean((body.ios_url !== undefined ? body.ios_url : app?.links?.ios)?.trim());
@@ -420,7 +421,8 @@ export async function POST(req: NextRequest) {
         return NextResponse.json(
           {
             ok: false,
-            error: "GEMINI_API_KEY is required in environment to analyze references."
+            error:
+              "Your own GEMINI_API_KEY is required to analyze references. Get a key at https://aistudio.google.com/apikey and add it in Neural Links (Settings)."
           },
           { status: 400 }
         );
@@ -441,7 +443,11 @@ export async function POST(req: NextRequest) {
     const pipeline = body.pipeline || "cinema-hyperframes";
     if (!apiKey && !(body.mode === "video" && pipeline === "hyperframes-motion")) {
       return NextResponse.json(
-        { ok: false, error: "GEMINI_API_KEY is required in environment." },
+        {
+          ok: false,
+          error:
+            "Your own GEMINI_API_KEY is required to generate images and videos. Get a key at https://aistudio.google.com/apikey and add it in Neural Links (Settings)."
+        },
         { status: 400 }
       );
     }

@@ -175,18 +175,32 @@ export function QueueTab({
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
-          {/* Browser Agent Safety Mode Toggle */}
+          {/* Auto-Post On/Off Toggle Switch */}
           <button
+            type="button"
+            role="switch"
+            aria-checked={fbBrowserAutoSubmit}
             onClick={() => setFbBrowserAutoSubmit(!fbBrowserAutoSubmit)}
-            title="Switch between Safe Draft Mode (pauses before clicking Post) and Full Auto-Post"
-            className={`px-3 py-2 rounded-lg font-telemetry text-xs border flex items-center gap-2 transition-all ${
+            title="Switch Auto-Post ON (submits automatically) or OFF (pauses as Safe Draft before posting)"
+            className={`px-3 py-2 rounded-lg font-telemetry text-xs border flex items-center gap-2.5 transition-all ${
               fbBrowserAutoSubmit
-                ? "border-rose-500/60 bg-rose-500/15 text-rose-200"
-                : "border-cyan-400/50 bg-cyan-500/10 text-cyan-200"
+                ? "border-emerald-400/60 bg-emerald-500/15 text-emerald-200 shadow-[0_0_14px_rgba(16,185,129,0.2)]"
+                : "border-slate-600 bg-slate-900/90 text-slate-300 hover:border-cyan-400/50"
             }`}
           >
             <ShieldCheck className="h-4 w-4" />
-            FB Browser: {fbBrowserAutoSubmit ? "AUTO-POST ON" : "SAFE DRAFT"}
+            <span>Auto-Post: {fbBrowserAutoSubmit ? "ON" : "OFF"}</span>
+            <span
+              className={`inline-flex h-4 w-7 items-center rounded-full p-0.5 transition-colors ${
+                fbBrowserAutoSubmit ? "bg-emerald-500" : "bg-slate-700"
+              }`}
+            >
+              <span
+                className={`h-3 w-3 rounded-full bg-white transition-transform ${
+                  fbBrowserAutoSubmit ? "translate-x-3" : "translate-x-0"
+                }`}
+              />
+            </span>
           </button>
 
           <button
