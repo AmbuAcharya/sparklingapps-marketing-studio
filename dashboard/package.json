@@ -33,6 +33,7 @@
   "build": {
     "appId": "com.sparklingapps.marketingstudio",
     "productName": "Sparkling Marketing Studio",
+    "afterPack": "scripts/after-pack.cjs",
     "directories": {
       "output": "dist-desktop"
     },
