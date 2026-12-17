@@ -3,6 +3,7 @@ import path from "node:path";
 import { NextRequest, NextResponse } from "next/server";
 import { getRuntimeEnv } from "@/lib/env";
 import { callGeminiJson } from "@/lib/gemini";
+import { getUploadsRoot } from "@/lib/paths";
 import { QueueItem, readDb, writeDb } from "@/lib/store";
 
 interface GeneratedPosts {
@@ -15,7 +16,7 @@ function getAvailableMediaForApp(
   const safeId = appId.toLowerCase();
   const matches: Array<{ name: string; url: string; type: "image"; mtime: number }> = [];
 
-  const uploadsDir = path.join(process.cwd(), "public", "uploads");
+  const uploadsDir = getUploadsRoot();
   if (fs.existsSync(uploadsDir)) {
     for (const f of fs.readdirSync(uploadsDir)) {
       const full = path.join(uploadsDir, f);

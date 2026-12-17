@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { NextRequest, NextResponse } from "next/server";
+import { getUploadsRoot } from "@/lib/paths";
 import { readDb } from "@/lib/store";
 
 export interface StoreAssetItem {
@@ -13,9 +14,10 @@ export interface StoreAssetItem {
 
 function getCacheDir(appId: string) {
   const safe = appId.replace(/[^a-z0-9-_]/gi, "") || "app";
+  const dir = path.join(getUploadsRoot(), "store", safe);
   return {
     safe,
-    dir: path.join(process.cwd(), "public", "uploads", "store", safe),
+    dir,
     makeLocalUrl: (file: string) =>
       `/api/media/file?upload=${encodeURIComponent(`store/${safe}/${file}`)}`
   };
@@ -26,8 +28,10 @@ async function downloadToLocal(url: string, destPath: string): Promise<boolean> 
     const res = await fetch(url, {
       headers: {
         "User-Agent":
-          "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/125.0.0.0 Safari/537.36"
-      }
+          "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36",
+        Accept: "image/avif,image/webp,image/apng,image/png,image/jpeg,*/*;q=0.8"
+      },
+      cache: "no-store"
     });
     if (!res.ok) return false;
     const buf = Buffer.from(await res.arrayBuffer());
@@ -37,6 +41,93 @@ async function downloadToLocal(url: string, destPath: string): Promise<boolean> 
   } catch {
     return false;
   }
+}
+
+function normalizePlayStoreUrl(rawUrl: string): string {
+  try {
+    const u = new URL(rawUrl);
+    if (!u.searchParams.has("hl")) u.searchParams.set("hl", "en");
+    if (!u.searchParams.has("gl")) u.searchParams.set("gl", "us");
+    return u.toString();
+  } catch {
+    return rawUrl;
+  }
+}
+
+function stripGoogleImageParams(imgUrl: string): string {
+  const eqIdx = imgUrl.indexOf("=");
+  return eqIdx > 0 ? imgUrl.slice(0, eqIdx) : imgUrl;
+}
+
+function extractPlayStoreImages(html: string): { iconUrl: string | null; screenshotUrls: string[] } {
+  let iconUrl: string | null = null;
+  const screenshotUrls: string[] = [];
+  const seen = new Set<string>();
+
+  const imgTags = html.match(/<img\b[^>]*>/gi) || [];
+
+  for (const tag of imgTags) {
+    const srcMatch =
+      tag.match(/\bsrcset="([^"]+)"/i) || tag.match(/\bsrc="([^"]+)"/i);
+    if (!srcMatch) continue;
+    const rawCandidate = srcMatch[1].split(",")[0].trim().split(" ")[0].trim();
+    if (!rawCandidate.includes("play-lh.googleusercontent.com")) continue;
+
+    const base = stripGoogleImageParams(rawCandidate);
+    const altMatch = tag.match(/\balt="([^"]*)"/i);
+    const alt = (altMatch?.[1] || "").toLowerCase();
+
+    if (!iconUrl && alt.includes("icon")) {
+      iconUrl = `${base}=s512`;
+      seen.add(base);
+      continue;
+    }
+
+    if (
+      alt.includes("screenshot") ||
+      tag.includes("B5GQxf") ||
+      tag.includes("data-screenshot-index")
+    ) {
+      if (!seen.has(base)) {
+        seen.add(base);
+        screenshotUrls.push(`${base}=s2048`);
+      }
+    }
+  }
+
+  // Fallback to og:image for icon if alt="Icon image" wasn't found
+  if (!iconUrl) {
+    const ogMatch = html.match(/property="og:image"\s+content="([^"]+)"/i);
+    if (ogMatch?.[1]?.includes("play-lh.googleusercontent.com")) {
+      const base = stripGoogleImageParams(ogMatch[1]);
+      iconUrl = `${base}=s512`;
+      seen.add(base);
+    }
+  }
+
+  // Regex fallback supporting nested paths like /pcsb/... if screenshot img tags changed
+  if (screenshotUrls.length === 0) {
+    const matches = Array.from(
+      html.matchAll(
+        /https:\/\/play-lh\.googleusercontent\.com\/(?:[a-zA-Z0-9_-]+\/)*[a-zA-Z0-9_-]+(?:=[^"'\s<>)]*)?/g
+      )
+    ).map((m) => m[0]);
+
+    for (const m of matches) {
+      if (/=s(16|20|24|32|38|48|76|96)|=w(48|96)-|-br30/.test(m)) continue;
+      const base = stripGoogleImageParams(m);
+      if (seen.has(base)) continue;
+      seen.add(base);
+      if (!iconUrl) {
+        iconUrl = `${base}=s512`;
+      } else {
+        screenshotUrls.push(`${base}=s2048`);
+      }
+      if (screenshotUrls.length >= 8) break;
+    }
+  }
+
+  return { iconUrl, screenshotUrls: screenshotUrls.slice(0, 8) };
 }
 
 export async function GET(req: NextRequest) {
@@ -70,8 +161,10 @@ export async function POST(req: NextRequest) {
   const db = readDb();
   const app = db.apps.find((a) => a.id === appId);
 
-  const iosUrl = body.ios_url?.trim() || app?.links.ios?.trim() || "";
-  const androidUrl = body.android_url?.trim() || app?.links.android?.trim() || "";
+  const iosUrl =
+    body.ios_url !== undefined ? body.ios_url.trim() : app?.links.ios?.trim() || "";
+  const androidUrl =
+    body.android_url !== undefined ? body.android_url.trim() : app?.links.android?.trim() || "";
 
   if (!iosUrl && !androidUrl) {
     return NextResponse.json(
@@ -136,41 +229,70 @@ export async function POST(req: NextRequest) {
     }
   }
 
-  // 2. Google Play Store HTML extraction (play-lh.googleusercontent.com)
+  // 2. Google Play Store HTML extraction (supports /pcsb/... paths & developer pages)
   if (androidUrl) {
     try {
-      const playRes = await fetch(androidUrl, {
-        headers: {
-          "User-Agent":
-            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/125.0.0.0 Safari/537.36",
-          "Accept-Language": "en-US,en;q=0.9"
-        },
-        cache: "no-store"
-      });
+      let targetPlayUrl = normalizePlayStoreUrl(androidUrl);
+      const headers = {
+        "User-Agent":
+          "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36",
+        "Accept-Language": "en-US,en;q=0.9"
+      };
+
+      let playRes = await fetch(targetPlayUrl, { headers, cache: "no-store" });
       if (playRes.ok) {
-        const html = await playRes.text();
-        const matches = Array.from(
-          html.matchAll(/https:\/\/play-lh\.googleusercontent\.com\/[a-zA-Z0-9_-]+(?:=[^"'\s<>)]*)?/g)
-        ).map((m) => m[0]);
+        let html = await playRes.text();
 
-        const unique = Array.from(new Set(matches))
-          .map((u) => u.replace(/=w\d+-h\d+.*$/, "=w1280-h720"))
-          .filter((u) => !u.includes("=s32") && !u.includes("=s48"))
-          .slice(0, 9);
+        // If a Google Play developer page URL was entered instead of an app details URL, resolve matching app link
+        if (targetPlayUrl.includes("/store/apps/developer") || targetPlayUrl.includes("/store/apps/dev?")) {
+          const detailLinks = Array.from(
+            html.matchAll(/href="(\/store\/apps\/details\?id=[^"]+)"/gi)
+          ).map((m) => `https://play.google.com${m[1].replace(/&amp;/g, "&")}`);
+          const appSlug = (app?.name || appId).toLowerCase().replace(/[^a-z0-9]/g, "");
+          const preferred =
+            detailLinks.find((l) => l.toLowerCase().replace(/[^a-z0-9]/g, "").includes(appSlug)) ||
+            detailLinks[0];
+          if (preferred) {
+            targetPlayUrl = normalizePlayStoreUrl(preferred);
+            playRes = await fetch(targetPlayUrl, { headers, cache: "no-store" });
+            if (playRes.ok) {
+              html = await playRes.text();
+            }
+          } else {
+            errors.push("Play Store link is a developer page and no specific app details page matched. Paste the direct /store/apps/details?id=... link.");
+          }
+        }
 
-        for (let i = 0; i < unique.length; i++) {
-          const isIcon = i === 0;
-          const file = isIcon ? "play-icon.png" : `play-shot-${i}.png`;
-          if (await downloadToLocal(unique[i], path.join(dir, file))) {
+        const { iconUrl, screenshotUrls } = extractPlayStoreImages(html);
+
+        if (iconUrl && (await downloadToLocal(iconUrl, path.join(dir, "play-icon.png")))) {
+          collected.push({
+            id: "play-icon.png",
+            source: "playstore",
+            kind: "icon",
+            url: iconUrl,
+            localUrl: makeLocalUrl("play-icon.png")
+          });
+        }
+
+        for (let i = 0; i < screenshotUrls.length; i++) {
+          const file = `play-shot-${i + 1}.png`;
+          if (await downloadToLocal(screenshotUrls[i], path.join(dir, file))) {
             collected.push({
               id: file,
               source: "playstore",
-              kind: isIcon ? "icon" : "screenshot",
-              url: unique[i],
+              kind: "screenshot",
+              url: screenshotUrls[i],
               localUrl: makeLocalUrl(file)
             });
           }
         }
+
+        if (!iconUrl && screenshotUrls.length === 0) {
+          errors.push("No Play Store icon or screenshots were found on the provided URL.");
+        }
+      } else {
+        errors.push(`Play Store returned HTTP ${playRes.status}`);
       }
     } catch (err) {
       errors.push(`Play Store fetch error: ${err instanceof Error ? err.message : "unknown"}`);

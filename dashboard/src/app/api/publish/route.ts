@@ -3,8 +3,36 @@ import path from "node:path";
 import { NextRequest, NextResponse } from "next/server";
 import { getRuntimeEnv } from "@/lib/env";
 import { callGeminiJson } from "@/lib/gemini";
-import { isPlatformSessionConnected } from "@/lib/shared-browser";
+import { resolveMediaFilePath } from "@/lib/paths";
+import { getAllPlatformConnectionStatuses } from "@/lib/shared-browser";
+import {
+  publishFacebookBrowser,
+  publishInstagramBrowser,
+  publishLinkedInBrowser,
+  publishRedditBrowser
+} from "@/lib/social-publishers";
 import { QueueItem, readDb, writeDb } from "@/lib/store";
+import type { PublishJob, PublishStepState } from "@/types/dashboard";
+
+declare global {
+  // eslint-disable-next-line no-var
+  var __publishJobs: Map<string, PublishJob> | undefined;
+}
+
+function getPublishStore(): Map<string, PublishJob> {
+  if (!globalThis.__publishJobs) {
+    globalThis.__publishJobs = new Map<string, PublishJob>();
+  }
+  return globalThis.__publishJobs;
+}
+
+function updatePublishJob(jobId: string, patch: Partial<PublishJob>) {
+  const store = getPublishStore();
+  const cur = store.get(jobId);
+  if (cur) {
+    store.set(jobId, { ...cur, ...patch });
+  }
+}
 
 interface HumanizedCopy {
   facebook: string;
@@ -51,22 +79,8 @@ async function humanizeForPlatforms(
 }
 
 function resolveMediaFile(mediaUrl?: string): { buffer: Buffer; filename: string; mime: string } | null {
-  if (!mediaUrl) return null;
-
-  let filePath = "";
-  if (mediaUrl.startsWith("/api/media/file")) {
-    const u = new URL(mediaUrl, "http://localhost");
-    const name = path.basename(u.searchParams.get("name") || "");
-    if (!name) return null;
-    filePath = path.resolve(process.cwd(), "..", "dist", "clips", name);
-  } else if (mediaUrl.startsWith("/uploads/")) {
-    const name = path.basename(decodeURIComponent(mediaUrl.replace("/uploads/", "")));
-    filePath = path.join(process.cwd(), "public", "uploads", name);
-  } else {
-    return null;
-  }
-
-  if (!fs.existsSync(filePath)) return null;
+  const filePath = resolveMediaFilePath(mediaUrl);
+  if (!filePath || !fs.existsSync(filePath)) return null;
   const ext = path.extname(filePath).toLowerCase();
   const mime =
     ext === ".mp4"
@@ -84,7 +98,7 @@ function resolveMediaFile(mediaUrl?: string): { buffer: Buffer; filename: string
   };
 }
 
-async function publishToFacebook(item: QueueItem) {
+async function publishToFacebookApi(item: QueueItem, text: string) {
   const pageId = getRuntimeEnv("FACEBOOK_PAGE_ID");
   const token = getRuntimeEnv("FACEBOOK_PAGE_ACCESS_TOKEN");
   if (!pageId || !token) return null;
@@ -94,7 +108,7 @@ async function publishToFacebook(item: QueueItem) {
   if (media && item.media_type === "video") {
     const form = new FormData();
     form.append("access_token", token);
-    form.append("description", item.body);
+    form.append("description", text);
     form.append("source", new Blob([new Uint8Array(media.buffer)], { type: media.mime }), media.filename);
     const res = await fetch(`https://graph.facebook.com/v21.0/${encodeURIComponent(pageId)}/videos`, {
       method: "POST",
@@ -108,7 +122,7 @@ async function publishToFacebook(item: QueueItem) {
   if (media && item.media_type === "image") {
     const form = new FormData();
     form.append("access_token", token);
-    form.append("caption", item.body);
+    form.append("caption", text);
     form.append("source", new Blob([new Uint8Array(media.buffer)], { type: media.mime }), media.filename);
     const res = await fetch(`https://graph.facebook.com/v21.0/${encodeURIComponent(pageId)}/photos`, {
       method: "POST",
@@ -122,7 +136,7 @@ async function publishToFacebook(item: QueueItem) {
   const res = await fetch(`https://graph.facebook.com/v21.0/${encodeURIComponent(pageId)}/feed`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ message: item.body, access_token: token })
+    body: JSON.stringify({ message: text, access_token: token })
   });
   const json = await res.json();
   if (!res.ok) throw new Error(json?.error?.message || `Facebook API ${res.status}`);
@@ -188,7 +202,7 @@ async function uploadToLinkedIn(
   return assetUrn;
 }
 
-async function publishToLinkedIn(item: QueueItem) {
+async function publishToLinkedInApi(item: QueueItem, text: string) {
   const token = getRuntimeEnv("LINKEDIN_ACCESS_TOKEN");
   const author = getRuntimeEnv("LINKEDIN_AUTHOR_URN");
   if (!token || !author) return null;
@@ -201,7 +215,7 @@ async function publishToLinkedIn(item: QueueItem) {
 
   const payload: Record<string, unknown> = {
     author,
-    commentary: item.body,
+    commentary: text,
     visibility: "PUBLIC",
     distribution: { feedDistribution: "MAIN_FEED", targetEntities: [], thirdPartyDistributionChannels: [] },
     lifecycleState: "PUBLISHED",
@@ -228,180 +242,309 @@ async function publishToLinkedIn(item: QueueItem) {
   return mediaUrn ? `linkedin:${item.media_type}` : "linkedin:text";
 }
 
-export async function POST(req: NextRequest) {
-  const { queue_id, platforms, auto_submit = true } = (await req.json()) as {
-    queue_id: string;
-    platforms?: string[];
-    auto_submit?: boolean;
-  };
-
+async function processSingleItem(
+  jobId: string,
+  queueId: string,
+  platformsOverride: string[] | undefined,
+  autoSubmit: boolean,
+  itemIndex: number,
+  totalItems: number
+) {
   const db = readDb();
-  const idx = db.queue.findIndex((q) => q.queue_id === queue_id);
+  const idx = db.queue.findIndex((q) => q.queue_id === queueId);
   if (idx < 0) {
-    return NextResponse.json({ error: "Queue item not found" }, { status: 404 });
+    return { results: {}, errors: { item: `Queue item ${queueId} not found` } };
   }
 
   const item = db.queue[idx];
   const app = db.apps.find((a) => a.id === item.app_id);
-  const origin = new URL(req.url).origin;
-  const targetPlatforms = platforms || item.platforms || ["facebook", "linkedin", "reddit"];
-  const results: Record<string, string> = {};
-  const errors: Record<string, string> = {};
-  let mode: "direct" | "browser" | "ayrshare" | "webhook" | "simulated" = "simulated";
+  const targetPlatforms = platformsOverride?.length
+    ? platformsOverride
+    : item.platforms?.length
+    ? item.platforms
+    : ["facebook", "linkedin"];
+
+  const stepBasePct = Math.round((itemIndex / totalItems) * 100);
+  const itemSpanPct = Math.max(10, Math.round(100 / totalItems));
+
+  const platformStatuses: Record<string, PublishStepState> = {};
+  for (const p of targetPlatforms) {
+    platformStatuses[p] = "pending";
+  }
+
+  updatePublishJob(jobId, {
+    percent: Math.max(5, stepBasePct),
+    stage: `Post ${itemIndex + 1} of ${totalItems}: ${item.title_or_hook || item.app_id}`,
+    detail: "Preparing platform-tailored copy...",
+    platformStatuses: { ...platformStatuses }
+  });
 
   const copy = await humanizeForPlatforms(item, app?.studio || "Sparkling Apps");
+  const sessions = await getAllPlatformConnectionStatuses();
+  const results: Record<string, string> = {};
+  const errors: Record<string, string> = {};
+  let anyAutoPosted = false;
 
-  try {
-    // 1. Facebook (Graph API -> else Connected Facebook Browser)
-    if (targetPlatforms.includes("facebook")) {
-      const fbItem = { ...item, body: copy.facebook };
-      const fb = await publishToFacebook(fbItem);
-      if (fb) {
-        results.facebook = fb;
-        mode = "direct";
-      } else if (isPlatformSessionConnected("facebook")) {
-        db.queue[idx] = { ...db.queue[idx], body: copy.facebook };
-        writeDb(db);
-        const br = await fetch(`${origin}/api/facebook-browser`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ action: "post_feed", queue_id, auto_submit })
-        }).then((r) => r.json());
-        if (br.status === "auto_posted" || br.status === "draft_ready") {
-          results.facebook = `browser:${br.status}`;
-          mode = "browser";
+  const updatePlat = (p: string, st: PublishStepState, detail: string, subIdx: number) => {
+    platformStatuses[p] = st;
+    const subFrac = (subIdx + 1) / Math.max(1, targetPlatforms.length);
+    updatePublishJob(jobId, {
+      percent: Math.min(96, Math.round(stepBasePct + subFrac * itemSpanPct)),
+      detail,
+      platformStatuses: { ...platformStatuses }
+    });
+  };
+
+  for (let pIdx = 0; pIdx < targetPlatforms.length; pIdx++) {
+    const plat = targetPlatforms[pIdx];
+    try {
+      if (plat === "facebook") {
+        updatePlat("facebook", "posting", "Publishing to Facebook...", pIdx);
+        const fbApi = await publishToFacebookApi(item, copy.facebook);
+        if (fbApi) {
+          results.facebook = fbApi;
+          anyAutoPosted = true;
+          updatePlat("facebook", "done", "Facebook published (API).", pIdx);
+        } else if (sessions.facebook) {
+          const out = await publishFacebookBrowser({
+            item,
+            action: "post_feed",
+            bodyText: copy.facebook,
+            autoSubmit
+          });
+          if (out.ok) {
+            results.facebook = `browser:${out.status}`;
+            if (out.status === "auto_posted") anyAutoPosted = true;
+            updatePlat("facebook", out.status === "auto_posted" ? "done" : "draft", out.message || "Facebook ready.", pIdx);
+          } else {
+            errors.facebook = out.error || out.message || "Facebook publish failed";
+            updatePlat("facebook", "error", errors.facebook, pIdx);
+          }
         } else {
-          errors.facebook = br.error || br.message || "Facebook browser did not complete";
+          errors.facebook = "Facebook is not connected.";
+          updatePlat("facebook", "error", errors.facebook, pIdx);
+        }
+      } else if (plat === "linkedin") {
+        updatePlat("linkedin", "posting", "Publishing to LinkedIn...", pIdx);
+        const liApi = await publishToLinkedInApi(item, copy.linkedin);
+        if (liApi) {
+          results.linkedin = liApi;
+          anyAutoPosted = true;
+          updatePlat("linkedin", "done", "LinkedIn published (API).", pIdx);
+        } else if (sessions.linkedin) {
+          const out = await publishLinkedInBrowser({
+            item,
+            bodyText: copy.linkedin,
+            autoSubmit
+          });
+          if (out.ok) {
+            results.linkedin = `browser:${out.status}`;
+            if (out.status === "auto_posted") anyAutoPosted = true;
+            updatePlat("linkedin", out.status === "auto_posted" ? "done" : "draft", out.message || "LinkedIn ready.", pIdx);
+          } else {
+            errors.linkedin = out.error || out.message || "LinkedIn publish failed";
+            updatePlat("linkedin", "error", errors.linkedin, pIdx);
+          }
+        } else {
+          errors.linkedin = "LinkedIn is not connected.";
+          updatePlat("linkedin", "error", errors.linkedin, pIdx);
+        }
+      } else if (plat === "instagram") {
+        updatePlat("instagram", "posting", "Publishing to Instagram...", pIdx);
+        if (sessions.instagram) {
+          const out = await publishInstagramBrowser({
+            item,
+            caption: copy.instagram,
+            autoSubmit
+          });
+          if (out.ok) {
+            results.instagram = `browser:${out.status}`;
+            if (out.status === "auto_posted") anyAutoPosted = true;
+            updatePlat("instagram", out.status === "auto_posted" ? "done" : "draft", out.message || "Instagram ready.", pIdx);
+          } else {
+            errors.instagram = out.error || out.message || "Instagram publish failed";
+            updatePlat("instagram", "error", errors.instagram, pIdx);
+          }
+        } else {
+          errors.instagram = "Instagram is not connected.";
+          updatePlat("instagram", "error", errors.instagram, pIdx);
+        }
+      } else if (plat === "reddit") {
+        updatePlat("reddit", "posting", "Publishing to Reddit...", pIdx);
+        if (sessions.reddit) {
+          const out = await publishRedditBrowser({
+            item,
+            title: copy.redditTitle,
+            bodyText: copy.redditBody,
+            autoSubmit
+          });
+          if (out.ok) {
+            results.reddit = `browser:${out.status}`;
+            if (out.status === "auto_posted") anyAutoPosted = true;
+            updatePlat("reddit", out.status === "auto_posted" ? "done" : "draft", out.message || "Reddit ready.", pIdx);
+          } else {
+            errors.reddit = out.error || out.message || "Reddit publish failed";
+            updatePlat("reddit", "error", errors.reddit, pIdx);
+          }
+        } else {
+          errors.reddit = "Reddit is not connected.";
+          updatePlat("reddit", "error", errors.reddit, pIdx);
         }
       }
+    } catch (err) {
+      errors[plat] = err instanceof Error ? err.message : `${plat} failed`;
+      updatePlat(plat, "error", errors[plat], pIdx);
     }
+  }
 
-    // 2. LinkedIn (Posts API -> else Connected LinkedIn Browser)
-    if (targetPlatforms.includes("linkedin")) {
-      const liItem = { ...item, body: copy.linkedin };
-      const li = await publishToLinkedIn(liItem);
-      if (li) {
-        results.linkedin = li;
-        mode = "direct";
-      } else if (isPlatformSessionConnected("linkedin")) {
-        const latestDb = readDb();
-        latestDb.queue[idx] = { ...latestDb.queue[idx], body: copy.linkedin };
-        writeDb(latestDb);
-        const br = await fetch(`${origin}/api/linkedin-browser`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ action: "post_company", queue_id, auto_submit })
-        }).then((r) => r.json());
-        if (br.status === "auto_posted" || br.status === "draft_ready") {
-          results.linkedin = `browser:company_${br.status}`;
-          if (mode === "simulated") mode = "browser";
-        } else {
-          errors.linkedin = br.error || br.message || "LinkedIn browser did not complete";
-        }
-      }
-    }
-
-    // 3. Reddit (Connected Reddit Browser)
-    if (targetPlatforms.includes("reddit") && isPlatformSessionConnected("reddit")) {
-      const br = await fetch(`${origin}/api/reddit-browser`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          action: "post_reddit",
-          queue_id,
-          title: copy.redditTitle,
-          body_text: copy.redditBody,
-          auto_submit
-        })
-      }).then((r) => r.json());
-      if (br.status === "auto_posted" || br.status === "draft_ready") {
-        results.reddit = `browser:reddit_${br.status}`;
-        if (mode === "simulated") mode = "browser";
-      } else {
-        errors.reddit = br.error || br.message || "Reddit browser did not complete";
-      }
-    }
-
-    // 4. Instagram (Connected Instagram Browser)
-    if (targetPlatforms.includes("instagram") && isPlatformSessionConnected("instagram")) {
-      const br = await fetch(`${origin}/api/instagram-browser`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          action: "post_instagram",
-          queue_id,
-          caption: copy.instagram,
-          auto_submit
-        })
-      }).then((r) => r.json());
-      if (br.status === "auto_posted" || br.status === "draft_ready") {
-        results.instagram = `browser:ig_${br.status}`;
-        if (mode === "simulated") mode = "browser";
-      } else {
-        errors.instagram = br.error || br.message || "Instagram browser did not complete";
-      }
-    }
-
+  // Fallback to Ayrshare or Webhook if no platform succeeded via browser/API
+  if (Object.keys(results).length === 0) {
     const ayrshareKey = getRuntimeEnv("AYRSHARE_API_KEY");
     const webhookUrl = getRuntimeEnv("SOCIAL_WEBHOOK_URL");
-
-    if (mode === "simulated" && ayrshareKey) {
+    if (ayrshareKey) {
       const res = await fetch("https://api.ayrshare.com/api/post", {
         method: "POST",
-        headers: {
-          Authorization: `Bearer ${ayrshareKey}`,
-          "Content-Type": "application/json"
-        },
+        headers: { Authorization: `Bearer ${ayrshareKey}`, "Content-Type": "application/json" },
         body: JSON.stringify({ post: item.body, platforms: targetPlatforms })
       });
-      if (!res.ok) {
-        const text = await res.text();
-        return NextResponse.json({ error: `Ayrshare error: ${text}` }, { status: 502 });
+      if (res.ok) {
+        results.ayrshare = "ok";
+        anyAutoPosted = true;
       }
-      mode = "ayrshare";
-      results.ayrshare = "ok";
-    } else if (mode === "simulated" && webhookUrl) {
+    } else if (webhookUrl) {
       const res = await fetch(webhookUrl, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ ...item, platforms: targetPlatforms })
       });
-      if (!res.ok) {
-        return NextResponse.json({ error: `Webhook returned ${res.status}` }, { status: 502 });
+      if (res.ok) {
+        results.webhook = "ok";
+        anyAutoPosted = true;
       }
-      mode = "webhook";
-      results.webhook = "ok";
     }
-  } catch (err) {
-    return NextResponse.json(
-      { error: err instanceof Error ? err.message : "Publish failed" },
-      { status: 502 }
-    );
-  }
-
-  if (Object.keys(results).length === 0) {
-    const errDetail = Object.entries(errors)
-      .map(([k, v]) => `${k}: ${v}`)
-      .join(" | ");
-    return NextResponse.json(
-      {
-        error:
-          errDetail ||
-          "No connected social media accounts succeeded. Connect Facebook, LinkedIn, or Reddit in Settings (Browser or API keys) first."
-      },
-      { status: 400 }
-    );
   }
 
   const finalDb = readDb();
-  finalDb.queue[idx] = {
-    ...finalDb.queue[idx],
-    platforms: targetPlatforms,
-    status: auto_submit ? "published" : finalDb.queue[idx].status,
-    published_at: auto_submit ? new Date().toISOString() : finalDb.queue[idx].published_at,
-    publish_results: { ...(finalDb.queue[idx].publish_results || {}), ...results }
-  };
-  writeDb(finalDb);
+  const latestIdx = finalDb.queue.findIndex((q) => q.queue_id === queueId);
+  if (latestIdx >= 0 && Object.keys(results).length > 0) {
+    finalDb.queue[latestIdx] = {
+      ...finalDb.queue[latestIdx],
+      platforms: targetPlatforms,
+      status: autoSubmit && anyAutoPosted ? "published" : finalDb.queue[latestIdx].status,
+      published_at:
+        autoSubmit && anyAutoPosted ? new Date().toISOString() : finalDb.queue[latestIdx].published_at,
+      publish_results: { ...(finalDb.queue[latestIdx].publish_results || {}), ...results }
+    };
+    writeDb(finalDb);
+  }
 
-  return NextResponse.json({ mode, results, errors, item: finalDb.queue[idx] });
+  return { results, errors };
+}
+
+export async function GET(req: NextRequest) {
+  const jobId = req.nextUrl.searchParams.get("jobId");
+  const store = getPublishStore();
+  if (jobId) {
+    const job = store.get(jobId);
+    if (!job) {
+      return NextResponse.json({ error: "Publish job not found" }, { status: 404 });
+    }
+    return NextResponse.json({ ok: true, job });
+  }
+  const jobs = Array.from(store.values())
+    .sort((a, b) => b.createdAt - a.createdAt)
+    .slice(0, 10);
+  return NextResponse.json({ ok: true, jobs });
+}
+
+export async function POST(req: NextRequest) {
+  const body = (await req.json()) as {
+    queue_id?: string;
+    queue_ids?: string[];
+    platforms?: string[];
+    auto_submit?: boolean;
+  };
+
+  const ids = body.queue_ids?.length
+    ? body.queue_ids
+    : body.queue_id
+    ? [body.queue_id]
+    : [];
+
+  if (ids.length === 0) {
+    return NextResponse.json({ error: "queue_id or queue_ids is required" }, { status: 400 });
+  }
+
+  const db = readDb();
+  const validIds = ids.filter((id) => db.queue.some((q) => q.queue_id === id));
+  if (validIds.length === 0) {
+    return NextResponse.json({ error: "Queue item(s) not found" }, { status: 404 });
+  }
+
+  const autoSubmit = body.auto_submit ?? true;
+  const jobId = `pub-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+  const initialJob: PublishJob = {
+    jobId,
+    createdAt: Date.now(),
+    totalItems: validIds.length,
+    completedItems: 0,
+    percent: 4,
+    stage: validIds.length > 1 ? `Publishing ${validIds.length} posts...` : "Starting publish...",
+    detail: "Running in background — you can continue using the studio.",
+    done: false,
+    platformStatuses: {},
+    results: {},
+    errors: {}
+  };
+  getPublishStore().set(jobId, initialJob);
+
+  void (async () => {
+    const aggResults: Record<string, string> = {};
+    const aggErrors: Record<string, string> = {};
+
+    for (let i = 0; i < validIds.length; i++) {
+      const qid = validIds[i];
+      const { results, errors } = await processSingleItem(
+        jobId,
+        qid,
+        validIds.length === 1 ? body.platforms : undefined,
+        autoSubmit,
+        i,
+        validIds.length
+      );
+      for (const [k, v] of Object.entries(results)) {
+        aggResults[validIds.length > 1 ? `${qid}:${k}` : k] = v;
+      }
+      for (const [k, v] of Object.entries(errors)) {
+        aggErrors[validIds.length > 1 ? `${qid}:${k}` : k] = v;
+      }
+      updatePublishJob(jobId, { completedItems: i + 1 });
+    }
+
+    const okCount = Object.keys(aggResults).length;
+    const errCount = Object.keys(aggErrors).length;
+    const summaryDetail =
+      okCount > 0 && errCount === 0
+        ? `Finished publishing (${okCount} channel${okCount === 1 ? "" : "s"} succeeded).`
+        : okCount > 0
+        ? `Completed with ${okCount} succeeded and ${errCount} issue(s): ${Object.entries(aggErrors)
+            .map(([k, v]) => `${k}: ${v}`)
+            .join(" | ")}`
+        : `Publish finished with errors: ${
+            Object.entries(aggErrors)
+              .map(([k, v]) => `${k}: ${v}`)
+              .join(" | ") || "No connected platforms succeeded."
+          }`;
+
+    updatePublishJob(jobId, {
+      percent: 100,
+      stage: okCount > 0 ? "Publishing Complete" : "Publish Needs Attention",
+      detail: summaryDetail,
+      done: true,
+      results: aggResults,
+      errors: aggErrors
+    });
+  })();
+
+  return NextResponse.json({ ok: true, jobId, job: initialJob });
 }

@@ -15,6 +15,13 @@ const PLATFORM_DOMAINS: Record<SocialPlatform, string[]> = {
   reddit: ["reddit.com", "redd.it"]
 };
 
+const PLATFORM_COOKIE_URLS: Record<SocialPlatform, string[]> = {
+  facebook: ["https://www.facebook.com"],
+  linkedin: ["https://www.linkedin.com"],
+  instagram: ["https://www.instagram.com"],
+  reddit: ["https://www.reddit.com", "https://old.reddit.com"]
+};
+
 interface SocialSessionsState {
   connected: Record<SocialPlatform, boolean>;
   pendingClear: SocialPlatform[];
@@ -57,6 +64,111 @@ function writeSessionsState(state: SocialSessionsState): void {
   fs.writeFileSync(SESSIONS_STATE_PATH, JSON.stringify(state, null, 2), "utf-8");
 }
 
+declare global {
+  // eslint-disable-next-line no-var
+  var __sharedSocialContext: BrowserContext | null | undefined;
+  // eslint-disable-next-line no-var
+  var __socialSessionWatcher: ReturnType<typeof setInterval> | null | undefined;
+}
+
+async function checkRedditCookiesAuthenticated(
+  cookies: Array<{ name: string; value: string; domain: string }>
+): Promise<boolean> {
+  const redditSession = cookies.find((c) => c.name === "reddit_session" && Boolean(c.value?.trim()));
+  if (redditSession) return true;
+
+  const tokenCookie = cookies.find((c) => c.name === "token_v2" && Boolean(c.value?.trim()));
+  if (!tokenCookie) return false;
+
+  // Verify token_v2 belongs to an authenticated Reddit user (not an anonymous guest token)
+  try {
+    const cookieHeader = cookies
+      .filter((c) => c.domain.toLowerCase().includes("reddit.com"))
+      .map((c) => `${c.name}=${c.value}`)
+      .join("; ");
+    const res = await fetch("https://www.reddit.com/api/me.json", {
+      headers: {
+        Cookie: cookieHeader,
+        "User-Agent":
+          "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36"
+      },
+      cache: "no-store"
+    });
+    if (res.ok) {
+      const json = (await res.json()) as { data?: { name?: string } };
+      return Boolean(json?.data?.name);
+    }
+  } catch {
+    // fallback if network request fails
+  }
+  return false;
+}
+
+export async function verifyPlatformCookiesInContext(
+  context: BrowserContext,
+  platform: SocialPlatform
+): Promise<boolean> {
+  try {
+    const cookies = await context.cookies(PLATFORM_COOKIE_URLS[platform]);
+    if (platform === "facebook") {
+      const cUser = cookies.find((c) => c.name === "c_user" && /^\d+$/.test(c.value || ""));
+      const xs = cookies.find((c) => c.name === "xs" && Boolean(c.value?.trim()));
+      return Boolean(cUser && xs);
+    }
+    if (platform === "linkedin") {
+      return cookies.some((c) => c.name === "li_at" && Boolean(c.value?.trim()));
+    }
+    if (platform === "instagram") {
+      return cookies.some((c) => c.name === "sessionid" && Boolean(c.value?.trim()));
+    }
+    if (platform === "reddit") {
+      return await checkRedditCookiesAuthenticated(cookies);
+    }
+  } catch {
+    // context closed or unavailable
+  }
+  return false;
+}
+
+export async function syncSessionsFromContext(): Promise<Record<SocialPlatform, boolean>> {
+  const state = readSessionsState();
+  const context = globalThis.__sharedSocialContext;
+  if (!context) {
+    return state.connected;
+  }
+
+  try {
+    context.pages();
+  } catch {
+    globalThis.__sharedSocialContext = null;
+    return state.connected;
+  }
+
+  const platforms: SocialPlatform[] = ["facebook", "linkedin", "instagram", "reddit"];
+  let changed = false;
+
+  for (const platform of platforms) {
+    if (state.pendingClear.includes(platform)) continue;
+    const verified = await verifyPlatformCookiesInContext(context, platform);
+    if (state.connected[platform] !== verified) {
+      state.connected[platform] = verified;
+      changed = true;
+    }
+  }
+
+  if (changed) {
+    writeSessionsState(state);
+  }
+  return state.connected;
+}
+
+export async function getAllPlatformConnectionStatuses(): Promise<Record<SocialPlatform, boolean>> {
+  if (globalThis.__sharedSocialContext) {
+    return await syncSessionsFromContext();
+  }
+  return readSessionsState().connected;
+}
+
 export function isPlatformSessionConnected(platform: SocialPlatform): boolean {
   const state = readSessionsState();
   return Boolean(state.connected[platform]);
@@ -77,14 +189,17 @@ async function clearPlatformCookiesOnContext(
 ): Promise<void> {
   const domains = PLATFORM_DOMAINS[platform];
   try {
-    for (const domain of domains) {
-      await context.clearCookies({ domain });
+    const allCookies = await context.cookies();
+    const matching = allCookies.filter((c) =>
+      domains.some((d) => c.domain.toLowerCase().includes(d))
+    );
+    for (const cookie of matching) {
+      await context.clearCookies({ name: cookie.name, domain: cookie.domain });
     }
   } catch {
     // ignore cookie clear errors
   }
 
-  // Close any open tabs belonging to this platform
   for (const page of context.pages()) {
     try {
       const url = page.url();
@@ -101,20 +216,42 @@ async function clearPlatformCookiesOnContext(
   }
 }
 
-declare global {
-  // eslint-disable-next-line no-var
-  var __sharedSocialContext: BrowserContext | null | undefined;
+function ensureSessionWatcher(context: BrowserContext) {
+  if (globalThis.__socialSessionWatcher) {
+    clearInterval(globalThis.__socialSessionWatcher);
+  }
+  globalThis.__socialSessionWatcher = setInterval(() => {
+    if (globalThis.__sharedSocialContext !== context) {
+      if (globalThis.__socialSessionWatcher) {
+        clearInterval(globalThis.__socialSessionWatcher);
+        globalThis.__socialSessionWatcher = null;
+      }
+      return;
+    }
+    void syncSessionsFromContext();
+  }, 2500);
 }
 
-function seedSharedProfileIfNeeded() {
-  if (fs.existsSync(SHARED_PROFILE_DIR)) return;
-  fs.mkdirSync(SHARED_PROFILE_DIR, { recursive: true });
-}
-
-export function hasSharedBrowserSession(): boolean {
-  const cookiesNew = path.join(SHARED_PROFILE_DIR, "Default", "Network", "Cookies");
-  const cookiesOld = path.join(SHARED_PROFILE_DIR, "Default", "Cookies");
-  return fs.existsSync(cookiesNew) || fs.existsSync(cookiesOld);
+async function maximizeAndFocusBrowserWindow(context: BrowserContext, page: Page): Promise<void> {
+  try {
+    await page.bringToFront();
+    const cdp = await context.newCDPSession(page);
+    const { windowId } = await cdp.send("Browser.getWindowForTarget");
+    // Un-minimize first if minimized, then maximize to ensure full visibility
+    await cdp.send("Browser.setWindowBounds", {
+      windowId,
+      bounds: { windowState: "normal" }
+    }).catch(() => {});
+    await cdp.send("Browser.setWindowBounds", {
+      windowId,
+      bounds: { windowState: "maximized" }
+    });
+    await cdp.detach().catch(() => {});
+    await page.bringToFront();
+  } catch {
+    // fallback if CDP bounds unsupported
+    await page.bringToFront().catch(() => {});
+  }
 }
 
 export async function getSharedBrowserContext(): Promise<BrowserContext> {
@@ -127,13 +264,22 @@ export async function getSharedBrowserContext(): Promise<BrowserContext> {
     }
   }
 
-  seedSharedProfileIfNeeded();
+  fs.mkdirSync(SHARED_PROFILE_DIR, { recursive: true });
+
+  const launchArgs = [
+    "--start-maximized",
+    "--disable-blink-features=AutomationControlled",
+    "--disable-notifications"
+  ];
+  if (process.platform === "linux" && typeof process.getuid === "function" && process.getuid() === 0) {
+    launchArgs.push("--no-sandbox");
+  }
 
   const launchOpts = {
     headless: false,
-    viewport: { width: 1280, height: 860 },
-    ignoreDefaultArgs: ["--enable-automation"],
-    args: ["--disable-blink-features=AutomationControlled", "--disable-notifications", "--no-sandbox"]
+    viewport: null,
+    ignoreDefaultArgs: ["--enable-automation", "--no-sandbox"],
+    args: launchArgs
   };
 
   let context: BrowserContext;
@@ -154,31 +300,55 @@ export async function getSharedBrowserContext(): Promise<BrowserContext> {
   }
 
   context.on("close", () => {
+    if (globalThis.__socialSessionWatcher) {
+      clearInterval(globalThis.__socialSessionWatcher);
+      globalThis.__socialSessionWatcher = null;
+    }
     if (globalThis.__sharedSocialContext === context) {
       globalThis.__sharedSocialContext = null;
     }
   });
 
-  // Apply any deferred per-platform cookie resets
+  // Apply any deferred per-platform cookie resets before opening any page
   const state = readSessionsState();
   if (state.pendingClear.length > 0) {
     for (const p of state.pendingClear) {
       await clearPlatformCookiesOnContext(context, p);
+      state.connected[p] = false;
     }
     state.pendingClear = [];
     writeSessionsState(state);
   }
 
   globalThis.__sharedSocialContext = context;
+  ensureSessionWatcher(context);
   return context;
 }
 
-export async function openPlatformTab(url: string): Promise<{ context: BrowserContext; page: Page }> {
+export async function openPlatformTab(
+  url: string,
+  watchPlatform?: SocialPlatform
+): Promise<{ context: BrowserContext; page: Page }> {
   const context = await getSharedBrowserContext();
   const existingBlank = context.pages().find((p) => p.url() === "about:blank");
   const page = existingBlank || (await context.newPage());
-  await page.bringToFront();
-  await page.goto(url, { waitUntil: "domcontentloaded" });
+
+  if (watchPlatform) {
+    page.on("load", () => {
+      void syncSessionsFromContext();
+    });
+    page.on("close", () => {
+      void syncSessionsFromContext();
+    });
+  }
+
+  await maximizeAndFocusBrowserWindow(context, page);
+  await page.goto(url, { waitUntil: "domcontentloaded", timeout: 30000 });
+  await maximizeAndFocusBrowserWindow(context, page);
+
+  if (watchPlatform) {
+    void syncSessionsFromContext();
+  }
   return { context, page };
 }
 
@@ -201,8 +371,11 @@ export async function resetPlatformBrowserSession(platform: SocialPlatform): Pro
   if (globalThis.__sharedSocialContext) {
     try {
       await clearPlatformCookiesOnContext(globalThis.__sharedSocialContext, platform);
+      state.pendingClear = state.pendingClear.filter((p) => p !== platform);
     } catch {
-      // ignore
+      if (!state.pendingClear.includes(platform)) {
+        state.pendingClear.push(platform);
+      }
     }
   } else if (!state.pendingClear.includes(platform)) {
     state.pendingClear.push(platform);

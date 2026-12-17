@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { NextRequest, NextResponse } from "next/server";
+import { getClipsRoot, getUploadsRoot, resolveMediaFilePath } from "@/lib/paths";
 
 export async function GET(req: NextRequest) {
   const appId = req.nextUrl.searchParams.get("app_id");
@@ -9,8 +10,8 @@ export async function GET(req: NextRequest) {
     if (!appId || appId === "all") return true;
     return filename.toLowerCase().includes(appId.toLowerCase());
   };
-  const clipsDir = path.resolve(process.cwd(), "..", "dist", "clips");
-  const uploadsDir = path.join(process.cwd(), "public", "uploads");
+  const clipsDir = getClipsRoot();
+  const uploadsDir = getUploadsRoot();
 
   const renderedClips: Array<{ name: string; url: string; type: "video" }> = [];
   if (fs.existsSync(clipsDir)) {
@@ -56,11 +57,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "No file provided" }, { status: 400 });
   }
 
-  const uploadsDir = path.join(process.cwd(), "public", "uploads");
-  if (!fs.existsSync(uploadsDir)) {
-    fs.mkdirSync(uploadsDir, { recursive: true });
-  }
-
+  const uploadsDir = getUploadsRoot();
   const prefix = appIdRaw ? `${appIdRaw}-` : "";
   const safeName = `${prefix}${Date.now()}-${file.name.replace(/[^a-zA-Z0-9._-]/g, "_")}`;
   const destPath = path.join(uploadsDir, safeName);
@@ -81,8 +78,8 @@ export async function DELETE(req: NextRequest) {
   const appId = req.nextUrl.searchParams.get("app_id")?.trim().toLowerCase();
   const clearAll = req.nextUrl.searchParams.get("all") === "true";
 
-  const clipsDir = path.resolve(process.cwd(), "..", "dist", "clips");
-  const uploadsDir = path.resolve(process.cwd(), "public", "uploads");
+  const clipsDir = getClipsRoot();
+  const uploadsDir = getUploadsRoot();
 
   if (clearAll) {
     let deleted = 0;
@@ -132,24 +129,7 @@ export async function DELETE(req: NextRequest) {
     return NextResponse.json({ error: "Missing url or all=true" }, { status: 400 });
   }
 
-  let targetPath = "";
-  if (urlParam.startsWith("/api/media/file")) {
-    const u = new URL(urlParam, "http://localhost");
-    const uploadRel = u.searchParams.get("upload");
-    const clipName = u.searchParams.get("name");
-    if (uploadRel) {
-      const cleanRel = decodeURIComponent(uploadRel).replace(/^[/\\]+/, "");
-      const candidate = path.resolve(uploadsDir, cleanRel);
-      if (candidate.startsWith(uploadsDir)) targetPath = candidate;
-    } else if (clipName) {
-      targetPath = path.resolve(clipsDir, path.basename(clipName));
-    }
-  } else if (urlParam.startsWith("/uploads/")) {
-    const cleanRel = decodeURIComponent(urlParam.replace(/^\/uploads\//, "")).replace(/^[/\\]+/, "");
-    const candidate = path.resolve(uploadsDir, cleanRel);
-    if (candidate.startsWith(uploadsDir)) targetPath = candidate;
-  }
-
+  const targetPath = resolveMediaFilePath(urlParam);
   if (!targetPath || !fs.existsSync(targetPath)) {
     return NextResponse.json({ error: "Media file not found" }, { status: 404 });
   }

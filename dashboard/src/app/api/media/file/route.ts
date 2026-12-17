@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { NextRequest, NextResponse } from "next/server";
+import { resolveMediaFilePath } from "@/lib/paths";
 
 function getMime(filePath: string): string {
   const ext = path.extname(filePath).toLowerCase();
@@ -17,24 +18,16 @@ export async function GET(req: NextRequest) {
   const uploadRel = req.nextUrl.searchParams.get("upload");
   const name = req.nextUrl.searchParams.get("name");
 
-  let filePath = "";
-
+  let filePath: string | null = null;
   if (uploadRel) {
-    const cleanRel = decodeURIComponent(uploadRel).replace(/^[/\\]+/, "");
-    const uploadsRoot = path.resolve(process.cwd(), "public", "uploads");
-    const candidate = path.resolve(uploadsRoot, cleanRel);
-    if (!candidate.startsWith(uploadsRoot)) {
-      return NextResponse.json({ error: "Invalid path" }, { status: 400 });
-    }
-    filePath = candidate;
+    filePath = resolveMediaFilePath(`/api/media/file?upload=${encodeURIComponent(uploadRel)}`);
   } else if (name) {
-    const safeName = path.basename(name);
-    filePath = path.resolve(process.cwd(), "..", "dist", "clips", safeName);
+    filePath = resolveMediaFilePath(`/api/media/file?name=${encodeURIComponent(name)}`);
   } else {
     return NextResponse.json({ error: "Missing file name or upload path" }, { status: 400 });
   }
 
-  if (!fs.existsSync(filePath) || !fs.statSync(filePath).isFile()) {
+  if (!filePath || !fs.existsSync(filePath) || !fs.statSync(filePath).isFile()) {
     return NextResponse.json({ error: "File not found" }, { status: 404 });
   }
 

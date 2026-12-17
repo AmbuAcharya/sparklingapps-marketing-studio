@@ -41,11 +41,9 @@ export function GamesTab({ apps, onAddGame, onToggleStatus, onDeleteGame }: Game
   return (
     <section className="space-y-5">
       <div>
-        <h2 className="font-hud text-xl md:text-2xl font-bold tracking-wide text-white uppercase">
-          App Arsenal
-        </h2>
-        <p className="font-telemetry text-xs text-slate-400 mt-1">
-          Configure Play Store &amp; App Store links for Media Forge, Thread Recon, and AI copy.
+        <h2 className="text-xl md:text-2xl font-bold text-white">Apps</h2>
+        <p className="text-xs text-slate-400 mt-0.5">
+          Manage your apps and Google Play / App Store links.
         </p>
       </div>
 

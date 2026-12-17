@@ -1,17 +1,18 @@
 import { NextRequest, NextResponse } from "next/server";
 import {
-  finishPlatformTab,
   isPlatformSessionConnected,
   openPlatformTab,
   resetPlatformBrowserSession,
-  setPlatformSessionConnected,
-  SHARED_PROFILE_DIR
+  SHARED_PROFILE_DIR,
+  syncSessionsFromContext
 } from "@/lib/shared-browser";
+import { publishRedditBrowser } from "@/lib/social-publishers";
 import { readDb, writeDb } from "@/lib/store";
 
 export async function GET() {
+  const synced = await syncSessionsFromContext();
   return NextResponse.json({
-    connected: isPlatformSessionConnected("reddit"),
+    connected: synced.reddit ?? isPlatformSessionConnected("reddit"),
     profileDir: SHARED_PROFILE_DIR
   });
 }
@@ -29,15 +30,16 @@ export async function POST(req: NextRequest) {
 
     if (body.action === "reset") {
       await resetPlatformBrowserSession("reddit");
-      return NextResponse.json({ connected: false, message: "Reddit browser session cleared." });
+      return NextResponse.json({ connected: false, message: "Reddit session disconnected." });
     }
 
     if (body.action === "login") {
-      await openPlatformTab("https://www.reddit.com/login/");
-      setPlatformSessionConnected("reddit", true);
+      // Open reddit.com so session cookies initialize naturally and the user can click Log In cleanly
+      await openPlatformTab("https://www.reddit.com/", "reddit");
       return NextResponse.json({
         status: "login_window_opened",
-        message: "Opened Reddit tab in shared browser. Sign in once, then return to dashboard."
+        message:
+          "Opened Reddit in the maximized Chrome window. Click 'Log In' (top-right) to sign in — status will turn Connected automatically once logged in."
       });
     }
 
@@ -45,81 +47,43 @@ export async function POST(req: NextRequest) {
       if (!body.queue_id) {
         return NextResponse.json({ error: "queue_id is required" }, { status: 400 });
       }
-
       const db = readDb();
       const idx = db.queue.findIndex((q) => q.queue_id === body.queue_id);
       if (idx < 0) {
         return NextResponse.json({ error: "Queue item not found" }, { status: 404 });
       }
 
-      const item = db.queue[idx];
-      let submitUrl = "https://www.reddit.com/r/playmygame/submit";
-      const candidate = body.subreddit_url?.trim() || item.target_url?.trim() || "";
-      const subMatch = candidate.match(/reddit\.com\/(r\/[^/?#]+)/i);
-      if (subMatch) {
-        submitUrl = `https://www.reddit.com/${subMatch[1]}/submit`;
-      }
+      const outcome = await publishRedditBrowser({
+        item: db.queue[idx],
+        subredditUrl: body.subreddit_url,
+        title: body.title,
+        bodyText: body.body_text,
+        autoSubmit: Boolean(body.auto_submit)
+      });
 
-      const { context, page } = await openPlatformTab(submitUrl);
-      await page.waitForTimeout(3000);
-
-      if (/\/login/i.test(page.url())) {
-        return NextResponse.json(
-          { error: "Reddit session is not logged in yet. Connect Reddit Browser in Settings first." },
-          { status: 401 }
-        );
-      }
-
-      const titleText = (body.title || item.title_or_hook || "App update").slice(0, 290);
-      const postBody = body.body_text || item.body;
-
-      const titleInput = page
-        .locator('textarea[name="title"], input[name="title"], [placeholder*="Title" i]')
-        .first();
-      await titleInput.waitFor({ state: "visible", timeout: 10000 });
-      await titleInput.click();
-      await titleInput.fill(titleText);
-
-      const bodyInput = page
-        .locator('[role="textbox"][contenteditable="true"], textarea[name="text"], div[contenteditable="true"]')
-        .first();
-      if ((await bodyInput.count()) > 0 && (await bodyInput.isVisible())) {
-        await bodyInput.click();
-        await bodyInput.fill(postBody).catch(async () => {
-          await page.keyboard.insertText(postBody);
-        });
-      }
-
-      if (body.auto_submit) {
-        const postBtn = page
-          .locator('button[type="submit"]:has-text("Post"), button:text-is("Post")')
-          .last();
-        await postBtn.waitFor({ state: "visible", timeout: 8000 });
-        await postBtn.click();
-        await page.waitForTimeout(4000);
-
+      if (outcome.status === "auto_posted") {
         db.queue[idx] = {
-          ...item,
+          ...db.queue[idx],
           status: "published",
           published_at: new Date().toISOString(),
           publish_results: {
-            ...(item.publish_results || {}),
-            reddit_browser: "reddit:auto_posted"
+            ...(db.queue[idx].publish_results || {}),
+            reddit: "browser:auto_posted"
           }
         };
         writeDb(db);
-        await finishPlatformTab(context, page);
+      }
 
-        return NextResponse.json({
-          status: "auto_posted",
-          message: `Auto-posted to Reddit (${submitUrl}).`,
-          item: db.queue[idx]
-        });
+      if (!outcome.ok && outcome.status === "login_required") {
+        return NextResponse.json({ error: outcome.error }, { status: 401 });
       }
 
       return NextResponse.json({
-        status: "draft_ready",
-        message: "Reddit post draft filled in browser. Review and click Post!"
+        status: outcome.status,
+        mediaAttached: outcome.mediaAttached,
+        message: outcome.message,
+        error: outcome.error,
+        item: db.queue[idx]
       });
     }
 

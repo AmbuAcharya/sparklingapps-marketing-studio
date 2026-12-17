@@ -1,0 +1,686 @@
+import { execFile } from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
+import { promisify } from "node:util";
+import { getUploadsRoot, resolveMediaFilePath } from "@/lib/paths";
+import {
+  finishPlatformTab,
+  openPlatformTab,
+  setPlatformSessionConnected,
+  syncSessionsFromContext,
+  verifyPlatformCookiesInContext
+} from "@/lib/shared-browser";
+import { QueueItem, readDb } from "@/lib/store";
+
+const execFileAsync = promisify(execFile);
+
+export interface BrowserPublishOutcome {
+  ok: boolean;
+  status: "auto_posted" | "draft_ready" | "login_required" | "manual_assist" | "error";
+  message?: string;
+  mediaAttached?: boolean;
+  error?: string;
+}
+
+export async function publishFacebookBrowser(opts: {
+  item: QueueItem;
+  action: "post_feed" | "post_group";
+  groupUrl?: string;
+  bodyText?: string;
+  autoSubmit: boolean;
+}): Promise<BrowserPublishOutcome> {
+  const { item, action, groupUrl, bodyText, autoSubmit } = opts;
+  const textToPost = bodyText?.trim() || item.body;
+  const targetUrl =
+    action === "post_group" && groupUrl?.trim()
+      ? groupUrl.trim()
+      : "https://www.facebook.com/";
+
+  const mediaPath = resolveMediaFilePath(item.media_url);
+  const { context, page } = await openPlatformTab(targetUrl, "facebook");
+  await page.waitForTimeout(2500);
+
+  const loginInput = page.locator('input[name="email"]');
+  const authed = await verifyPlatformCookiesInContext(context, "facebook");
+  if (!authed || ((await loginInput.count()) > 0 && (await loginInput.first().isVisible()))) {
+    setPlatformSessionConnected("facebook", false);
+    return {
+      ok: false,
+      status: "login_required",
+      error: "Facebook is not logged in. Connect Facebook in Connections & Keys first."
+    };
+  }
+
+  let openedComposer = false;
+  for (let attempt = 0; attempt < 6 && !openedComposer; attempt++) {
+    const composerTriggers = [
+      page.locator('[role="button"]', { hasText: "What's on your mind" }).first(),
+      page.locator('[role="button"]', { hasText: "Write something" }).first(),
+      page.locator('[role="button"]', { hasText: "Create post" }).first(),
+      page.locator('[aria-label="Create a post"] [role="button"]').first(),
+      page.locator('span:has-text("What\'s on your mind")').first(),
+      page.locator('span:has-text("Write something")').first(),
+      page.locator('[role="button"]:has-text("Photo/video")').first()
+    ];
+
+    for (const trigger of composerTriggers) {
+      try {
+        if ((await trigger.count()) > 0 && (await trigger.isVisible())) {
+          await trigger.click({ timeout: 4000 });
+          openedComposer = true;
+          break;
+        }
+      } catch {
+        // try next selector
+      }
+    }
+    if (!openedComposer) await page.waitForTimeout(900);
+  }
+
+  if (!openedComposer) {
+    return {
+      ok: false,
+      status: "manual_assist",
+      message: `Opened Facebook (${page.url()}), but could not locate the post composer button automatically.`
+    };
+  }
+
+  const textbox = page.locator('[role="dialog"] [role="textbox"][contenteditable="true"]').last();
+  await textbox.waitFor({ state: "visible", timeout: 10000 });
+  const dialog = page
+    .locator('[role="dialog"]')
+    .filter({ has: page.locator('[role="textbox"][contenteditable="true"]') })
+    .last();
+
+  await textbox.click();
+  await page.keyboard.insertText(textToPost);
+
+  let mediaAttached = false;
+  if (mediaPath) {
+    let fileInput = dialog.locator('input[type="file"]').first();
+    if ((await fileInput.count()) === 0) {
+      const photoBtn = dialog
+        .locator('[aria-label*="Photo/video" i], [aria-label*="Photo" i]')
+        .first();
+      if ((await photoBtn.count()) > 0) {
+        await photoBtn.click();
+        await page.waitForTimeout(1000);
+      }
+      fileInput = dialog.locator('input[type="file"]').first();
+    }
+    if ((await fileInput.count()) > 0) {
+      await fileInput.setInputFiles(mediaPath);
+      mediaAttached = true;
+      await page.waitForTimeout(2500);
+    }
+  }
+
+  if (autoSubmit) {
+    const nextBtn = dialog.locator('div[role="button"]:text-is("Next"), button:text-is("Next")').first();
+    if ((await nextBtn.count()) > 0 && (await nextBtn.isVisible().catch(() => false))) {
+      await nextBtn.click().catch(() => {});
+      await page.waitForTimeout(1200);
+    }
+
+    const postBtn = dialog
+      .locator('[aria-label="Post"][role="button"], div[role="button"]:text-is("Post"), button:text-is("Post")')
+      .last();
+    await postBtn.waitFor({ state: "visible", timeout: 10000 });
+    await postBtn.click();
+
+    await dialog.waitFor({ state: "hidden", timeout: 10000 }).catch(async () => {
+      await page.waitForTimeout(4500);
+    });
+    await finishPlatformTab(context, page);
+    void syncSessionsFromContext();
+
+    return {
+      ok: true,
+      status: "auto_posted",
+      mediaAttached,
+      message: `Published to ${action === "post_group" ? "Facebook Group" : "Facebook Feed"}${mediaAttached ? " with media" : ""}.`
+    };
+  }
+
+  return {
+    ok: true,
+    status: "draft_ready",
+    mediaAttached,
+    message: `Facebook draft ready (${mediaAttached ? "caption + media attached" : "caption filled"}). Review and click Post!`
+  };
+}
+
+export async function publishLinkedInBrowser(opts: {
+  item: QueueItem;
+  companyUrl?: string;
+  bodyText?: string;
+  autoSubmit: boolean;
+}): Promise<BrowserPublishOutcome> {
+  const { item, companyUrl, bodyText, autoSubmit } = opts;
+  const db = readDb();
+  const textToPost = bodyText?.trim() || item.body;
+  const targetUrl =
+    companyUrl?.trim() || db.linkedin_company_url?.trim() || "https://www.linkedin.com/feed/";
+
+  const mediaPath = resolveMediaFilePath(item.media_url);
+  const { context, page } = await openPlatformTab(targetUrl, "linkedin");
+  await page.waitForTimeout(3000);
+
+  const loginInput = page.locator('input#username, input[name="session_key"]');
+  const authed = await verifyPlatformCookiesInContext(context, "linkedin");
+  if (!authed || ((await loginInput.count()) > 0 && (await loginInput.first().isVisible()))) {
+    setPlatformSessionConnected("linkedin", false);
+    return {
+      ok: false,
+      status: "login_required",
+      error: "LinkedIn is not logged in. Connect LinkedIn in Connections & Keys first."
+    };
+  }
+
+  const tryOpenComposer = async (): Promise<boolean> => {
+    for (let attempt = 0; attempt < 8; attempt++) {
+      const targets = [page, ...page.frames()];
+      for (const frame of targets) {
+        const directTriggers = [
+          frame.locator('button:has-text("Start a post")').first(),
+          frame.locator('.share-box-feed-entry__top-bar button').first(),
+          frame.locator('[role="button"]:has-text("Start a post")').first(),
+          frame.locator('a:has-text("Start a post")').first(),
+          frame.locator('button:has-text("Create a post")').first(),
+          frame.locator('button[aria-label*="Start a post" i]').first(),
+          frame.locator('span:text-is("Start a post")').first()
+        ];
+
+        for (const trigger of directTriggers) {
+          try {
+            if ((await trigger.count()) > 0 && (await trigger.isVisible())) {
+              await trigger.click({ timeout: 5000 });
+              return true;
+            }
+          } catch {
+            // try next
+          }
+        }
+
+        const createTriggers = [
+          frame.locator('aside button:has-text("Create"), nav button:has-text("Create")').first(),
+          frame.locator('button:text-is("Create")').first(),
+          frame.locator('a:text-is("Create")').first(),
+          frame.locator('[role="button"]:text-is("Create")').first()
+        ];
+        for (const createBtn of createTriggers) {
+          try {
+            if ((await createBtn.count()) > 0 && (await createBtn.isVisible())) {
+              await createBtn.click({ timeout: 4000 });
+              await page.waitForTimeout(800);
+              const menuPost = frame
+                .locator(
+                  'button:has-text("Start a post"), [role="menuitem"]:has-text("Start a post"), [role="button"]:has-text("Start a post"), a:has-text("Start a post"), span:text-is("Start a post"), button:text-is("Post")'
+                )
+                .first();
+              if ((await menuPost.count()) > 0 && (await menuPost.isVisible())) {
+                await menuPost.click({ timeout: 4000 });
+                return true;
+              }
+            }
+          } catch {
+            // try next
+          }
+        }
+      }
+      await page.waitForTimeout(900);
+    }
+    return false;
+  };
+
+  let openedComposer = await tryOpenComposer();
+  if (!openedComposer) {
+    const adminBtn = page
+      .locator(
+        'a:has-text("Manage page"), a:has-text("View as admin"), button:has-text("View as admin"), a:has-text("Super admin view"), a[href*="/admin/"]'
+      )
+      .first();
+    if ((await adminBtn.count()) > 0 && (await adminBtn.isVisible())) {
+      await adminBtn.click({ timeout: 4000 }).catch(() => {});
+      await page.waitForTimeout(2800);
+      openedComposer = await tryOpenComposer();
+    }
+  }
+
+  if (!openedComposer) {
+    return {
+      ok: false,
+      status: "manual_assist",
+      message: `Opened LinkedIn (${page.url()}), but could not find 'Start a post'. Verify page URL or admin access.`
+    };
+  }
+
+  const dialog = page
+    .locator('[role="dialog"], .artdeco-modal')
+    .filter({
+      has: page.locator('.ql-editor[contenteditable="true"], [role="textbox"][contenteditable="true"]')
+    })
+    .last();
+  await dialog.waitFor({ state: "visible", timeout: 12000 });
+  await page.waitForTimeout(500);
+
+  let mediaAttached = false;
+  if (mediaPath) {
+    let fileInput = dialog.locator('input[type="file"]').first();
+    if ((await fileInput.count()) === 0) {
+      const mediaBtn = dialog
+        .locator(
+          'button[aria-label*="Add media" i], button[aria-label*="Add a photo" i], button[aria-label*="Add a video" i], button[aria-label*="media" i], button[aria-label*="photo" i], button[aria-label*="video" i]'
+        )
+        .first();
+      if ((await mediaBtn.count()) > 0) {
+        const chooserPromise = page.waitForEvent("filechooser", { timeout: 3500 }).catch(() => null);
+        await mediaBtn.click();
+        const chooser = await chooserPromise;
+        if (chooser) {
+          await chooser.setFiles(mediaPath);
+          mediaAttached = true;
+          await page.waitForTimeout(2200);
+        } else {
+          await page.waitForTimeout(1000);
+          fileInput = dialog.locator('input[type="file"]').first();
+        }
+      }
+    }
+    if (!mediaAttached && (await fileInput.count()) > 0) {
+      await fileInput.setInputFiles(mediaPath);
+      mediaAttached = true;
+      await page.waitForTimeout(2200);
+    }
+    if (mediaAttached) {
+      for (let step = 0; step < 2; step++) {
+        const nextBtn = page
+          .locator(
+            '[role="dialog"] button:has-text("Next"), .artdeco-modal button:has-text("Next"), [role="dialog"] button:has-text("Done"), .artdeco-modal button:has-text("Done")'
+          )
+          .last();
+        try {
+          await nextBtn.waitFor({ state: "visible", timeout: 7000 });
+          for (let w = 0; w < 15; w++) {
+            if (!(await nextBtn.isDisabled().catch(() => false))) break;
+            await page.waitForTimeout(800);
+          }
+          await nextBtn.click();
+          await page.waitForTimeout(1200);
+        } catch {
+          break;
+        }
+      }
+    }
+  }
+
+  const textbox = page
+    .locator(
+      '[role="dialog"] .ql-editor[contenteditable="true"], .artdeco-modal .ql-editor[contenteditable="true"], [role="dialog"] [role="textbox"][contenteditable="true"], .artdeco-modal [role="textbox"][contenteditable="true"]'
+    )
+    .first();
+  await textbox.waitFor({ state: "visible", timeout: 15000 });
+  await textbox.click();
+  await page.waitForTimeout(250);
+  await textbox.fill(textToPost).catch(() => {});
+  const currentText = ((await textbox.innerText().catch(() => "")) || "").trim();
+  if (!currentText) {
+    await textbox.click();
+    await page.keyboard.insertText(textToPost);
+  }
+  await page.waitForTimeout(400);
+
+  if (autoSubmit) {
+    const postBtn = page
+      .locator(
+        '[role="dialog"] button.share-actions__primary-action, .artdeco-modal button.share-actions__primary-action, [role="dialog"] button:text-is("Post"), .artdeco-modal button:text-is("Post"), [role="dialog"] button[aria-label="Post"], .artdeco-modal button[aria-label="Post"]'
+      )
+      .last();
+    await postBtn.waitFor({ state: "visible", timeout: 10000 });
+    for (let w = 0; w < 10; w++) {
+      if (!(await postBtn.isDisabled().catch(() => false))) break;
+      await page.waitForTimeout(500);
+    }
+    await postBtn.click();
+
+    await page
+      .locator('[role="dialog"] .ql-editor[contenteditable="true"]')
+      .first()
+      .waitFor({ state: "hidden", timeout: 10000 })
+      .catch(async () => {
+        await page.waitForTimeout(4500);
+      });
+    await finishPlatformTab(context, page);
+    void syncSessionsFromContext();
+
+    return {
+      ok: true,
+      status: "auto_posted",
+      mediaAttached,
+      message: `Published to LinkedIn${mediaAttached ? " with media" : ""}.`
+    };
+  }
+
+  return {
+    ok: true,
+    status: "draft_ready",
+    mediaAttached,
+    message: `LinkedIn draft ready (${mediaAttached ? "caption + media attached" : "caption filled"}). Review and click Post!`
+  };
+}
+
+async function prepareInstagramMedia(srcPath: string): Promise<string> {
+  if (!/\.(png|jpe?g|webp)$/i.test(srcPath)) {
+    return srcPath;
+  }
+  const outDir = path.join(getUploadsRoot(), "ig-ready");
+  fs.mkdirSync(outDir, { recursive: true });
+  const outPath = path.join(outDir, `ig-${Date.now()}.jpg`);
+  try {
+    await execFileAsync("ffmpeg", [
+      "-y",
+      "-i",
+      srcPath,
+      "-vf",
+      "scale=1080:1350:force_original_aspect_ratio=decrease,pad=1080:1350:(ow-iw)/2:(oh-ih)/2:color=#0B0B0F",
+      "-q:v",
+      "2",
+      outPath
+    ]);
+    return fs.existsSync(outPath) ? outPath : srcPath;
+  } catch {
+    return srcPath;
+  }
+}
+
+export async function publishInstagramBrowser(opts: {
+  item: QueueItem;
+  caption?: string;
+  autoSubmit: boolean;
+}): Promise<BrowserPublishOutcome> {
+  const { item, caption, autoSubmit } = opts;
+  const rawMediaPath = resolveMediaFilePath(item.media_url);
+  if (!rawMediaPath) {
+    return {
+      ok: false,
+      status: "error",
+      error: "Instagram requires an image or video attachment on this post."
+    };
+  }
+
+  const mediaPath = await prepareInstagramMedia(rawMediaPath);
+  const { context, page } = await openPlatformTab("https://www.instagram.com/", "instagram");
+  await page.waitForTimeout(3000);
+
+  const authed = await verifyPlatformCookiesInContext(context, "instagram");
+  if (!authed || /accounts\/login/i.test(page.url())) {
+    setPlatformSessionConnected("instagram", false);
+    return {
+      ok: false,
+      status: "login_required",
+      error: "Instagram is not logged in. Connect Instagram in Connections & Keys first."
+    };
+  }
+
+  // Dismiss "Save your login info?" or "Turn on Notifications" prompts if shown
+  for (let i = 0; i < 2; i++) {
+    const notNow = page
+      .locator('button:text-is("Not now"), button:text-is("Not Now"), [role="button"]:text-is("Not now")')
+      .first();
+    if ((await notNow.count()) > 0 && (await notNow.isVisible().catch(() => false))) {
+      await notNow.click().catch(() => {});
+      await page.waitForTimeout(800);
+    }
+  }
+
+  const createBtn = page
+    .locator(
+      'a:has(svg[aria-label="New post"]), svg[aria-label="New post"], a:has-text("Create"), span:text-is("Create")'
+    )
+    .first();
+  await createBtn.waitFor({ state: "visible", timeout: 12000 });
+  await createBtn.click();
+  await page.waitForTimeout(1000);
+
+  const postOption = page.locator('[role="menuitem"]:has-text("Post"), span:text-is("Post"), a:has-text("Post")').first();
+  if ((await postOption.count()) > 0 && (await postOption.isVisible().catch(() => false))) {
+    await postOption.click().catch(() => {});
+    await page.waitForTimeout(800);
+  }
+
+  let uploaded = false;
+  const dialogInput = page.locator('[role="dialog"] input[type="file"], input[type="file"]').first();
+  if ((await dialogInput.count()) > 0) {
+    await dialogInput.setInputFiles(mediaPath);
+    uploaded = true;
+  } else {
+    const selectBtn = page.locator('[role="dialog"] button:has-text("Select from computer"), button:has-text("Select from computer")').first();
+    if ((await selectBtn.count()) > 0) {
+      const chooserPromise = page.waitForEvent("filechooser", { timeout: 5000 }).catch(() => null);
+      await selectBtn.click();
+      const chooser = await chooserPromise;
+      if (chooser) {
+        await chooser.setFiles(mediaPath);
+        uploaded = true;
+      }
+    }
+  }
+
+  if (!uploaded) {
+    return {
+      ok: false,
+      status: "error",
+      error: "Could not locate Instagram file upload input."
+    };
+  }
+  await page.waitForTimeout(2500);
+
+  // Select Original crop if available so full image stays intact
+  const cropBtn = page.locator('[role="dialog"] button:has(svg[aria-label="Select crop"]), svg[aria-label="Select crop"]').first();
+  if ((await cropBtn.count()) > 0 && (await cropBtn.isVisible().catch(() => false))) {
+    await cropBtn.click().catch(() => {});
+    await page.waitForTimeout(500);
+    const origBtn = page.locator('[role="dialog"] span:text-is("Original"), [role="dialog"] button:has-text("Original")').first();
+    if ((await origBtn.count()) > 0 && (await origBtn.isVisible().catch(() => false))) {
+      await origBtn.click().catch(() => {});
+      await page.waitForTimeout(500);
+    }
+  }
+
+  for (let i = 0; i < 2; i++) {
+    const nextBtn = page
+      .locator(
+        '[role="dialog"] [role="button"]:text-is("Next"), [role="dialog"] button:has-text("Next")'
+      )
+      .first();
+    try {
+      await nextBtn.waitFor({ state: "visible", timeout: 6000 });
+      await nextBtn.click();
+      await page.waitForTimeout(1400);
+    } catch {
+      break;
+    }
+  }
+
+  const captionBox = page
+    .locator(
+      '[role="dialog"] [role="textbox"][contenteditable="true"], [role="dialog"] [aria-label*="Write a caption" i], [role="dialog"] textarea'
+    )
+    .first();
+  await captionBox.waitFor({ state: "visible", timeout: 10000 });
+  await captionBox.click();
+  await page.waitForTimeout(300);
+  await page.keyboard.insertText(caption?.trim() || item.body);
+  await page.waitForTimeout(500);
+
+  if (autoSubmit) {
+    const shareBtn = page
+      .locator(
+        '[role="dialog"] [role="button"]:text-is("Share"), [role="dialog"] button:has-text("Share")'
+      )
+      .first();
+    await shareBtn.waitFor({ state: "visible", timeout: 8000 });
+    await shareBtn.click();
+
+    await page
+      .locator('[role="dialog"]:has-text("Your post has been shared"), [role="dialog"]:has-text("Post shared")')
+      .first()
+      .waitFor({ state: "visible", timeout: 15000 })
+      .catch(async () => {
+        await page.waitForTimeout(5500);
+      });
+
+    await finishPlatformTab(context, page);
+    void syncSessionsFromContext();
+
+    return {
+      ok: true,
+      status: "auto_posted",
+      mediaAttached: true,
+      message: "Published full image to Instagram."
+    };
+  }
+
+  return {
+    ok: true,
+    status: "draft_ready",
+    mediaAttached: true,
+    message: "Instagram draft ready in browser. Review and click Share!"
+  };
+}
+
+export async function publishRedditBrowser(opts: {
+  item: QueueItem;
+  subredditUrl?: string;
+  title?: string;
+  bodyText?: string;
+  autoSubmit: boolean;
+}): Promise<BrowserPublishOutcome> {
+  const { item, subredditUrl, title, bodyText, autoSubmit } = opts;
+  const db = readDb();
+
+  let subPath = db.reddit_default_subreddit?.trim() || "r/playmygame";
+  if (!/^r\//i.test(subPath)) subPath = `r/${subPath.replace(/^\/+/, "")}`;
+
+  const candidate = subredditUrl?.trim() || item.target_url?.trim() || "";
+  const subMatch = candidate.match(/reddit\.com\/(r\/[^/?#]+)/i);
+  if (subMatch?.[1]) {
+    subPath = subMatch[1];
+  } else if (/^r\/[a-z0-9_]+$/i.test(candidate)) {
+    subPath = candidate;
+  }
+
+  const submitUrl = `https://www.reddit.com/${subPath}/submit`;
+  const mediaPath = resolveMediaFilePath(item.media_url);
+  const { context, page } = await openPlatformTab(submitUrl, "reddit");
+  await page.waitForTimeout(3000);
+
+  const authed = await verifyPlatformCookiesInContext(context, "reddit");
+  const pageTitle = (await page.title().catch(() => "")).toLowerCase();
+  if (!authed || /\/login/i.test(page.url()) || pageTitle.includes("prove your humanity")) {
+    if (!authed) setPlatformSessionConnected("reddit", false);
+    return {
+      ok: false,
+      status: "login_required",
+      error:
+        "Reddit is not logged in (or requires human verification). Open Connections & Keys -> Connect Reddit and sign in inside Chrome."
+    };
+  }
+
+  const titleText = (title || item.title_or_hook || "App update").slice(0, 290);
+  const postBody = bodyText?.trim() || item.body;
+
+  // Attach image if image/video tab exists on modern Reddit and post has an image
+  let mediaAttached = false;
+  if (mediaPath && /\.(png|jpe?g|webp|mp4|mov)$/i.test(mediaPath)) {
+    const imgTab = page
+      .locator(
+        'button:has-text("Images & Video"), [role="tab"]:has-text("Images"), a:has-text("Images & Video")'
+      )
+      .first();
+    if ((await imgTab.count()) > 0 && (await imgTab.isVisible().catch(() => false))) {
+      await imgTab.click().catch(() => {});
+      await page.waitForTimeout(800);
+      const fileInput = page.locator('input[type="file"]').first();
+      if ((await fileInput.count()) > 0) {
+        await fileInput.setInputFiles(mediaPath);
+        mediaAttached = true;
+        await page.waitForTimeout(2500);
+      }
+    }
+  }
+
+  const titleInput = page
+    .locator(
+      'faceplate-textarea-input[name="title"] textarea, textarea[name="title"], input[name="title"], [placeholder*="Title" i]'
+    )
+    .first();
+  await titleInput.waitFor({ state: "visible", timeout: 12000 });
+  await titleInput.click();
+  await titleInput.fill(titleText);
+
+  const bodyInput = page
+    .locator(
+      'shreddit-composer [role="textbox"][contenteditable="true"], div[slot="rte"][contenteditable="true"], [role="textbox"][contenteditable="true"], textarea[name="body"], textarea[name="text"]'
+    )
+    .first();
+  if ((await bodyInput.count()) > 0 && (await bodyInput.isVisible().catch(() => false))) {
+    await bodyInput.click();
+    await bodyInput.fill(postBody).catch(async () => {
+      await page.keyboard.insertText(postBody);
+    });
+  }
+
+  if (autoSubmit) {
+    const postBtn = page
+      .locator(
+        'r-post-form-submit-button button, button#submit-post-button, button[type="submit"]:has-text("Post"), button:text-is("Post")'
+      )
+      .last();
+    await postBtn.waitFor({ state: "visible", timeout: 8000 });
+
+    const isDisabled = await postBtn.isDisabled().catch(() => false);
+    if (isDisabled) {
+      return {
+        ok: false,
+        status: "manual_assist",
+        mediaAttached,
+        message:
+          "Reddit draft filled, but this subreddit may require selecting Flair or solving a check before Post is enabled."
+      };
+    }
+
+    await postBtn.click();
+    await page.waitForURL((u) => !u.toString().includes("/submit"), { timeout: 12000 }).catch(
+      async () => {
+        await page.waitForTimeout(4500);
+      }
+    );
+
+    if (page.url().includes("/submit")) {
+      return {
+        ok: false,
+        status: "manual_assist",
+        mediaAttached,
+        message: `Reddit composer stayed on ${page.url()} — verify if subreddit flair is required and click Post.`
+      };
+    }
+
+    await finishPlatformTab(context, page);
+    void syncSessionsFromContext();
+
+    return {
+      ok: true,
+      status: "auto_posted",
+      mediaAttached,
+      message: `Published to Reddit (${subPath}).`
+    };
+  }
+
+  return {
+    ok: true,
+    status: "draft_ready",
+    mediaAttached,
+    message: `Reddit draft filled (${subPath}). Review and click Post!`
+  };
+}

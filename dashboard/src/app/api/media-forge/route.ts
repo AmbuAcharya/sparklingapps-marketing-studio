@@ -5,6 +5,7 @@ import { promisify } from "node:util";
 import { NextRequest, NextResponse } from "next/server";
 import { getRuntimeEnv } from "@/lib/env";
 import { renderWithHyperFrames, runAppPromoDirector } from "@/lib/hyperframes-forge";
+import { getClipsRoot, getUploadsRoot, resolveMediaFilePath } from "@/lib/paths";
 import { readDb } from "@/lib/store";
 
 function runStreamingPython(
@@ -122,19 +123,7 @@ function updateJob(jobId: string, patch: Partial<ForgeJob>) {
 }
 
 function resolveUploadPath(localUrl?: string): string | null {
-  if (!localUrl) return null;
-  let rel = "";
-  if (localUrl.startsWith("/api/media/file")) {
-    const u = new URL(localUrl, "http://localhost");
-    rel = decodeURIComponent(u.searchParams.get("upload") || "").replace(/^[/\\]+/, "");
-  } else if (localUrl.startsWith("/uploads/")) {
-    rel = decodeURIComponent(localUrl.replace(/^\/uploads\//, "")).replace(/^[/\\]+/, "");
-  }
-  if (!rel) return null;
-  const uploadsRoot = path.resolve(process.cwd(), "public", "uploads");
-  const full = path.resolve(uploadsRoot, rel);
-  if (!full.startsWith(uploadsRoot) || !fs.existsSync(full)) return null;
-  return full;
+  return resolveMediaFilePath(localUrl);
 }
 
 function getMimeType(filePath: string): string {
@@ -491,7 +480,7 @@ export async function POST(req: NextRequest) {
             detail: "Writing generated promotional image to Media Forge..."
           });
 
-          const outDir = path.join(process.cwd(), "public", "uploads");
+          const outDir = getUploadsRoot();
           fs.mkdirSync(outDir, { recursive: true });
           const filename = `forge-${appId}-${Date.now()}.${generated.ext}`;
           fs.writeFileSync(path.join(outDir, filename), generated.buffer);
@@ -543,10 +532,10 @@ export async function POST(req: NextRequest) {
 
       void (async () => {
         try {
-          const workDir = path.join(process.cwd(), "public", "uploads", "story-renders");
+          const workDir = path.join(getUploadsRoot(), "story-renders");
           fs.mkdirSync(workDir, { recursive: true });
           const stamp = Date.now();
-          const clipsDir = path.resolve(process.cwd(), "..", "dist", "clips");
+          const clipsDir = getClipsRoot();
           fs.mkdirSync(clipsDir, { recursive: true });
 
           if (pipeline === "app-promo-director") {

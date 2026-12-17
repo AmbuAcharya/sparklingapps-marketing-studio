@@ -2,23 +2,18 @@
 
 import { useEffect, useState } from "react";
 import {
-  AlertTriangle,
   Check,
-  CheckCircle2,
   Download,
-  Film,
   Image as ImageIcon,
-  Play,
+  ImagePlus,
   PlusCircle,
   RefreshCw,
-  Sparkles,
   Store,
   Trash2,
-  Upload,
-  Wand2
+  Upload
 } from "lucide-react";
 import { KeyWarningBanner } from "@/components/KeyWarningBanner";
-import { AppConfig, ClipMeta, IntegrationStatus, MediaAsset } from "@/types/dashboard";
+import { AppConfig, IntegrationStatus, MediaAsset } from "@/types/dashboard";
 
 interface StoreAsset {
   id: string;
@@ -28,46 +23,17 @@ interface StoreAsset {
   localUrl: string;
 }
 
-interface ShotItem {
-  phase: string;
-  timing: string;
-  lens: string;
-  action: string;
-  sound?: string;
-  transition?: string;
-}
-
-interface StoryAnalysis {
-  causal_logline?: string;
-  character_and_style_lock?: string;
-  reference_inventory: {
-    characters_and_monsters: string[];
-    equipment_and_gear: string[];
-    environment: string;
-    logo_found: boolean;
-  };
-  missing_references: string[];
-  shots: ShotItem[];
-  part1_prompt: string;
-  part2_prompt: string;
-}
-
 interface ClipsTabProps {
   apps: AppConfig[];
   selectedAppId: string;
-  clips: ClipMeta[];
   mediaAssets: MediaAsset[];
-  videoStatus: { exists: boolean; size_mb?: number };
-  busy: string | null;
-  clipLog: string;
-  onUploadVideo: (e: React.ChangeEvent<HTMLInputElement>) => void;
-  onRunClips: (dryRun: boolean) => void;
   onRefresh: () => Promise<void>;
   onQuickQueueMedia: (
     mediaUrl: string,
     mediaType: "image" | "video",
     title: string
   ) => Promise<void>;
+  onEditMediaImage: (mediaUrl: string, name: string) => void;
   integrations: IntegrationStatus;
   onOpenSettings: () => void;
   onDeleteMedia: (url: string, name: string) => Promise<void>;
@@ -77,7 +43,6 @@ interface ClipsTabProps {
   forgeProgress: { percent: number; stage: string; detail: string } | null;
   onStartForge: (payload: {
     mode: "image" | "video";
-    pipeline?: "cinema-hyperframes" | "app-promo-director" | "hyperframes-motion" | "omni-ffmpeg";
     app_id: string;
     prompt: string;
     aspect: "9:16" | "16:9" | "1:1";
@@ -85,25 +50,15 @@ interface ClipsTabProps {
     logo_url?: string;
     ios_url: string;
     android_url: string;
-    part1_prompt?: string;
-    part2_prompt?: string;
-    character_and_style_lock?: string;
-    shots?: ShotItem[];
   }) => Promise<void>;
 }
 
 export function ClipsTab({
   apps,
   selectedAppId,
-  clips,
   mediaAssets,
-  videoStatus,
-  busy,
-  clipLog,
-  onUploadVideo,
-  onRunClips,
-  onRefresh,
   onQuickQueueMedia,
+  onEditMediaImage,
   integrations,
   onOpenSettings,
   onDeleteMedia,
@@ -121,17 +76,15 @@ export function ClipsTab({
   const [storeAssets, setStoreAssets] = useState<StoreAsset[]>([]);
   const [selectedRefs, setSelectedRefs] = useState<string[]>([]);
   const [prompt, setPrompt] = useState("");
-  const [aspect, setAspect] = useState<"9:16" | "16:9" | "1:1">("9:16");
-  const [localForgeBusy, setLocalForgeBusy] = useState<string | null>(null);
-  const [localForgeStatus, setLocalForgeStatus] = useState<string | null>(null);
-  const [analysis, setAnalysis] = useState<StoryAnalysis | null>(null);
-  const activeForgeBusy = forgeBusy || localForgeBusy;
-  const activeForgeStatus = forgeStatus || localForgeStatus;
+  const [aspect, setAspect] = useState<"9:16" | "16:9" | "1:1">("1:1");
+  const [localBusy, setLocalBusy] = useState<string | null>(null);
+  const [localStatus, setLocalStatus] = useState<string | null>(null);
+  const activeBusy = forgeBusy || localBusy;
+  const activeStatus = forgeStatus || localStatus;
 
   useEffect(() => {
     setIosUrl(activeApp?.links.ios || "");
     setAndroidUrl(activeApp?.links.android || "");
-    setAnalysis(null);
     setSelectedRefs([]);
     setStoreAssets([]);
   }, [activeApp?.id, activeApp?.links.ios, activeApp?.links.android]);
@@ -152,8 +105,8 @@ export function ClipsTab({
 
   async function handleFetchStoreAssets() {
     if (!activeApp?.id) return;
-    setLocalForgeBusy("fetch-store");
-    setLocalForgeStatus("Extracting official icons & screenshots from Play Store / App Store...");
+    setLocalBusy("fetch-store");
+    setLocalStatus("Fetching icons and screenshots from Google Play & App Store...");
     const res = await fetch("/api/store-assets", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -163,21 +116,21 @@ export function ClipsTab({
         android_url: androidUrl
       })
     }).then((r) => r.json());
-    setLocalForgeBusy(null);
+    setLocalBusy(null);
     if (res.ok) {
       const list: StoreAsset[] = res.assets || [];
       setStoreAssets(list);
       setSelectedRefs(list.slice(0, 6).map((a) => a.localUrl));
-      setLocalForgeStatus(`Extracted ${list.length} official product images for ${activeApp.name}.`);
+      setLocalStatus(`Fetched ${list.length} official store assets for ${activeApp.name}.`);
     } else {
-      setLocalForgeStatus(`Store extract failed: ${res.error || res.errors?.join(", ") || "No assets found"}`);
+      setLocalStatus(`Store fetch failed: ${res.error || res.errors?.join(", ") || "No assets found"}`);
     }
   }
 
   async function handleUploadCustomReference(e: React.ChangeEvent<HTMLInputElement>) {
     const files = Array.from(e.target.files || []);
     if (files.length === 0) return;
-    setLocalForgeBusy("upload-ref");
+    setLocalBusy("upload-ref");
     const uploaded: StoreAsset[] = [];
 
     for (const file of files) {
@@ -196,13 +149,11 @@ export function ClipsTab({
       }
     }
 
-    setLocalForgeBusy(null);
+    setLocalBusy(null);
     if (uploaded.length > 0) {
       setStoreAssets((prev) => [...uploaded, ...prev]);
       setSelectedRefs((prev) => [...uploaded.map((u) => u.localUrl), ...prev].slice(0, 6));
-      setLocalForgeStatus(
-        `Uploaded ${uploaded.length} reference image(s). Click "Step 1: Analyze References" or "Generate 20s AI Video".`
-      );
+      setLocalStatus(`Uploaded ${uploaded.length} reference image(s).`);
     }
     e.target.value = "";
   }
@@ -213,28 +164,24 @@ export function ClipsTab({
     );
   }
 
-  async function handleForge(mode: "image" | "video") {
+  async function handleGenerateImage() {
     if (!activeApp?.id) return;
-    setLocalForgeStatus(null);
+    setLocalStatus(null);
     const logoAsset = storeAssets.find((a) => a.kind === "icon");
     await onStartForge({
-      mode,
+      mode: "image",
       app_id: activeApp.id,
       prompt,
       aspect,
       reference_urls: selectedRefs,
       logo_url: logoAsset?.localUrl,
       ios_url: iosUrl,
-      android_url: androidUrl,
-      part1_prompt: analysis?.part1_prompt,
-      part2_prompt: analysis?.part2_prompt,
-      character_and_style_lock: analysis?.character_and_style_lock,
-      shots: analysis?.shots
+      android_url: androidUrl
     });
   }
 
-  const renderedVideos = mediaAssets.filter((m) => m.type === "video");
   const generatedImages = mediaAssets.filter((m) => m.type === "image");
+  const renderedVideos = mediaAssets.filter((m) => m.type === "video");
 
   return (
     <section className="space-y-6">
@@ -243,52 +190,47 @@ export function ClipsTab({
         detail={integrations.details?.gemini}
         onOpenSettings={onOpenSettings}
       />
+
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h2 className="font-hud text-xl md:text-2xl font-bold tracking-wide text-white uppercase">
-            Media Forge // Realistic Promo Image Studio
-          </h2>
-          <p className="font-telemetry text-xs text-slate-400 mt-1">
-            Uses your Play Store, App Store &amp; custom reference images to synthesize photorealistic promotional key art.
+          <h2 className="text-xl md:text-2xl font-bold text-white">Media Studio</h2>
+          <p className="text-xs text-slate-400 mt-0.5">
+            Fetch official Play Store &amp; App Store screenshots, generate promo images, and edit them before publishing.
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          {generatedImages.length > 0 && (
-            <button
-              onClick={() => {
-                if (
-                  window.confirm(
-                    `Clear all forged images & cached store assets for ${
-                      activeApp?.name || "this app"
-                    }?`
-                  )
-                ) {
-                  onClearAllMedia();
-                }
-              }}
-              className="flex items-center gap-1.5 px-3 py-2 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/40 text-rose-200 text-xs font-semibold"
-            >
-              <Trash2 className="w-3.5 h-3.5" />
-              Clear App Media
-            </button>
-          )}
-        </div>
+        {generatedImages.length > 0 && (
+          <button
+            onClick={() => {
+              if (
+                window.confirm(
+                  `Clear all generated images and store cache for ${activeApp?.name || "this app"}?`
+                )
+              ) {
+                onClearAllMedia();
+              }
+            }}
+            className="flex items-center gap-1.5 px-3 py-2 rounded-lg bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/30 text-rose-300 text-xs font-medium"
+          >
+            <Trash2 className="w-3.5 h-3.5" />
+            Clear Media
+          </button>
+        )}
       </div>
 
-      {/* Step 1: Store Reference Extractor + Custom Reference Upload */}
-      <div className="hud-panel rounded-xl p-5 space-y-4">
+      {/* Step 1: Store & Custom Reference Images */}
+      <div className="rounded-xl bg-slate-900/75 border border-slate-800 p-5 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2">
-            <Store className="w-5 h-5 text-cyan-400" />
-            <h3 className="font-hud text-sm font-bold text-white uppercase">
-              1. Reference Truth Images ({activeApp?.name || "Select Game"}) — max 6
+            <Store className="w-4 h-4 text-cyan-400" />
+            <h3 className="text-sm font-semibold text-white">
+              1. Store &amp; Reference Images ({activeApp?.name || "Select App"})
             </h3>
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            <label className="px-3 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 border border-indigo-400/50 text-xs font-semibold text-indigo-200 flex items-center gap-1.5 cursor-pointer">
+            <label className="px-3 py-1.5 rounded-lg bg-slate-950 hover:bg-slate-800 border border-slate-700 text-xs font-medium text-slate-200 flex items-center gap-1.5 cursor-pointer">
               <Upload className="w-3.5 h-3.5" />
-              {activeForgeBusy === "upload-ref" ? "Uploading..." : "Upload Custom Reference"}
+              {activeBusy === "upload-ref" ? "Uploading..." : "Upload Image"}
               <input
                 type="file"
                 accept="image/*"
@@ -299,46 +241,42 @@ export function ClipsTab({
             </label>
             <button
               onClick={handleFetchStoreAssets}
-              disabled={activeForgeBusy === "fetch-store"}
-              className="px-3.5 py-2 rounded-lg bg-cyan-500/20 hover:bg-cyan-500/30 border border-cyan-400/60 text-xs font-semibold text-cyan-100 flex items-center gap-2 disabled:opacity-50"
+              disabled={activeBusy === "fetch-store"}
+              className="px-3.5 py-1.5 rounded-lg bg-cyan-500/20 hover:bg-cyan-500/30 border border-cyan-400/60 text-xs font-semibold text-cyan-100 flex items-center gap-1.5 disabled:opacity-50"
             >
               <RefreshCw
-                className={`w-3.5 h-3.5 ${activeForgeBusy === "fetch-store" ? "animate-spin" : ""}`}
+                className={`w-3.5 h-3.5 ${activeBusy === "fetch-store" ? "animate-spin" : ""}`}
               />
-              {activeForgeBusy === "fetch-store" ? "Extracting..." : "Fetch Store Images"}
+              {activeBusy === "fetch-store" ? "Fetching..." : "Fetch Store Assets"}
             </button>
           </div>
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
           <div>
-            <label className="font-telemetry text-[10px] text-cyan-300/80 block mb-1 uppercase">
-              Google Play Store Link
-            </label>
+            <label className="text-[11px] text-slate-400 block mb-1">Google Play Store URL</label>
             <input
               value={androidUrl}
               onChange={(e) => setAndroidUrl(e.target.value)}
               placeholder="https://play.google.com/store/apps/details?id=..."
-              className="w-full rounded-lg bg-slate-950 border border-cyan-500/25 px-3 py-2 text-xs text-white"
+              className="w-full rounded-lg bg-slate-950 border border-slate-700 px-3 py-2 text-xs text-white"
             />
           </div>
           <div>
-            <label className="font-telemetry text-[10px] text-cyan-300/80 block mb-1 uppercase">
-              Apple App Store Link
-            </label>
+            <label className="text-[11px] text-slate-400 block mb-1">Apple App Store URL</label>
             <input
               value={iosUrl}
               onChange={(e) => setIosUrl(e.target.value)}
               placeholder="https://apps.apple.com/us/app/..."
-              className="w-full rounded-lg bg-slate-950 border border-cyan-500/25 px-3 py-2 text-xs text-white"
+              className="w-full rounded-lg bg-slate-950 border border-slate-700 px-3 py-2 text-xs text-white"
             />
           </div>
         </div>
 
         {storeAssets.length > 0 ? (
           <div>
-            <div className="font-telemetry text-[11px] text-slate-400 mb-2">
-              Selected as character &amp; world references ({selectedRefs.length}/6):
+            <div className="text-xs text-slate-400 mb-2">
+              Selected references ({selectedRefs.length}/6):
             </div>
             <div className="grid grid-cols-3 sm:grid-cols-5 md:grid-cols-7 gap-2.5">
               {storeAssets.map((asset) => {
@@ -359,12 +297,12 @@ export function ClipsTab({
                       alt={asset.id}
                       className="w-full h-24 object-cover bg-slate-950"
                     />
-                    <div className="px-1.5 py-0.5 bg-slate-950/90 font-telemetry text-[9px] text-slate-300 flex items-center justify-between">
+                    <div className="px-1.5 py-0.5 bg-slate-950/90 text-[10px] text-slate-300 flex items-center justify-between">
                       <span>
                         {asset.kind === "icon"
-                          ? "LOGO"
+                          ? "ICON"
                           : asset.source === "custom"
-                          ? "USER"
+                          ? "UPLOAD"
                           : asset.source === "appstore"
                           ? "iOS"
                           : "PLAY"}
@@ -377,224 +315,121 @@ export function ClipsTab({
             </div>
           </div>
         ) : (
-          <div className="rounded-lg bg-slate-950/70 border border-cyan-500/15 p-4 text-xs text-slate-400">
-            Click <strong className="text-cyan-300">Fetch Store Images</strong> or upload custom reference images above.
+          <div className="rounded-lg bg-slate-950/70 border border-slate-800 p-4 text-xs text-slate-400">
+            Click <strong className="text-cyan-300">Fetch Store Assets</strong> or upload reference images above.
           </div>
         )}
       </div>
 
-      {/* Step 2: Realistic Promo Image Generation */}
-      <div className="hud-panel rounded-xl p-5 space-y-4">
+      {/* Step 2: Generate Promo Image */}
+      <div className="rounded-xl bg-slate-900/75 border border-slate-800 p-5 space-y-4">
         <div className="flex items-center gap-2">
-          <ImageIcon className="w-5 h-5 text-cyan-400" />
-          <h3 className="font-hud text-sm font-bold text-white uppercase">
-            2. Realistic Promo Image Generator
-          </h3>
+          <ImageIcon className="w-4 h-4 text-cyan-400" />
+          <h3 className="text-sm font-semibold text-white">2. Generate Promo Image</h3>
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-4 gap-3 items-end">
           <div className="md:col-span-3">
-            <label className="font-telemetry text-[10px] text-cyan-300/80 block mb-1 uppercase">
-              Image Scene Brief
-            </label>
+            <label className="text-[11px] text-slate-400 block mb-1">Scene Prompt (Optional)</label>
             <input
               value={prompt}
               onChange={(e) => setPrompt(e.target.value)}
-              placeholder="Optional: describe the promotional image scene, or leave blank to synthesize from your selected references"
-              className="w-full rounded-lg bg-slate-950 border border-cyan-500/30 px-3 py-2 text-sm text-white"
+              placeholder="Describe the promo image scene, or leave blank to synthesize from selected references"
+              className="w-full rounded-lg bg-slate-950 border border-slate-700 px-3 py-2 text-sm text-white"
             />
           </div>
           <div>
-            <label className="font-telemetry text-[10px] text-cyan-300/80 block mb-1 uppercase">
-              Aspect Ratio
-            </label>
+            <label className="text-[11px] text-slate-400 block mb-1">Aspect Ratio</label>
             <select
               value={aspect}
               onChange={(e) => setAspect(e.target.value as "9:16" | "16:9" | "1:1")}
-              className="w-full rounded-lg bg-slate-950 border border-cyan-500/30 px-3 py-2 text-sm text-white"
+              className="w-full rounded-lg bg-slate-950 border border-slate-700 px-3 py-2 text-sm text-white"
             >
-              <option value="9:16">9:16 (Stories / Vertical)</option>
-              <option value="16:9">16:9 (Feed / Banner)</option>
-              <option value="1:1">1:1 (Square Post)</option>
+              <option value="1:1">1:1 (Square)</option>
+              <option value="16:9">16:9 (Landscape)</option>
+              <option value="9:16">9:16 (Vertical)</option>
             </select>
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-3">
-          <button
-            onClick={() => handleForge("image")}
-            disabled={Boolean(activeForgeBusy)}
-            className="px-4 py-2 rounded-lg bg-cyan-500/20 hover:bg-cyan-500/30 border border-cyan-400/60 text-xs font-semibold text-cyan-100 flex items-center gap-2 disabled:opacity-50"
-          >
-            <ImageIcon className="w-4 h-4 text-cyan-300" />
-            {activeForgeBusy === "image" ? "Generating Image..." : "Generate Realistic Promo Image"}
-          </button>
-        </div>
+        <button
+          onClick={handleGenerateImage}
+          disabled={Boolean(activeBusy)}
+          className="px-4 py-2 rounded-lg bg-cyan-500 hover:bg-cyan-400 text-slate-950 text-xs font-bold flex items-center gap-2 disabled:opacity-50"
+        >
+          <ImageIcon className="w-4 h-4" />
+          {activeBusy === "image" ? "Generating Image..." : "Generate Promo Image"}
+        </button>
 
         {forgeProgress && (
-          <div className="rounded-xl bg-slate-950/90 border border-cyan-400/40 p-4 space-y-2.5">
-            <div className="flex items-center justify-between gap-2 font-telemetry text-xs">
-              <span className="text-cyan-300 font-semibold uppercase tracking-wider">
-                {forgeProgress.stage}
-              </span>
-              <span className="text-emerald-300 font-bold">{forgeProgress.percent}%</span>
+          <div className="rounded-lg bg-slate-950 border border-slate-800 p-3 space-y-2">
+            <div className="flex items-center justify-between text-xs">
+              <span className="text-cyan-300 font-medium">{forgeProgress.stage}</span>
+              <span className="text-emerald-300 font-semibold">{forgeProgress.percent}%</span>
             </div>
-            <div className="w-full h-2.5 rounded-full bg-slate-900 overflow-hidden border border-cyan-500/20">
+            <div className="w-full h-2 rounded-full bg-slate-900 overflow-hidden">
               <div
-                className="h-full bg-gradient-to-r from-cyan-400 via-blue-500 to-emerald-400 transition-all duration-500"
+                className="h-full bg-cyan-400 transition-all duration-300"
                 style={{ width: `${Math.min(100, Math.max(4, forgeProgress.percent))}%` }}
               />
             </div>
             {forgeProgress.detail && (
-              <div className="font-telemetry text-[11px] text-slate-300">
-                {forgeProgress.detail}
-              </div>
+              <div className="text-[11px] text-slate-400">{forgeProgress.detail}</div>
             )}
           </div>
         )}
 
-        {activeForgeStatus && (
-          <div className="rounded-lg bg-slate-950/80 border border-cyan-500/25 px-3.5 py-2.5 font-telemetry text-xs text-cyan-200">
-            {activeForgeStatus}
-          </div>
-        )}
-
-        {/* Reference Inventory & Missing Image Prompt */}
-        {analysis && (
-          <div className="space-y-4 pt-2 border-t border-cyan-500/15">
-            {analysis.missing_references && analysis.missing_references.length > 0 && (
-              <div className="rounded-xl border border-amber-400/60 bg-amber-500/10 p-4 space-y-2.5">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-2 text-amber-200 font-semibold text-sm">
-                    <AlertTriangle className="w-4 h-4 text-amber-400" />
-                    Missing Reference Images Needed From You
-                  </div>
-                  <label className="px-3 py-1.5 rounded-lg bg-amber-400 text-slate-950 text-xs font-bold cursor-pointer flex items-center gap-1.5">
-                    <Upload className="w-3.5 h-3.5" />
-                    Upload Requested Image
-                    <input
-                      type="file"
-                      accept="image/*"
-                      multiple
-                      onChange={handleUploadCustomReference}
-                      className="hidden"
-                    />
-                  </label>
-                </div>
-                <ul className="list-disc list-inside text-xs text-amber-100/90 space-y-1">
-                  {analysis.missing_references.map((m, idx) => (
-                    <li key={idx}>{m}</li>
-                  ))}
-                </ul>
-              </div>
-            )}
-
-            <div className="rounded-lg bg-slate-950/75 border border-cyan-500/15 p-3.5 text-xs space-y-1.5">
-              <div className="font-telemetry text-[11px] text-cyan-300 uppercase">
-                Reference Inventory &amp; Face/Style Lock (/make-the-film)
-              </div>
-              {analysis.causal_logline && (
-                <div className="text-emerald-200">
-                  <strong className="text-white">Storyline Arc:</strong> {analysis.causal_logline}
-                </div>
-              )}
-              {analysis.character_and_style_lock && (
-                <div className="text-cyan-200">
-                  <strong className="text-white">Face &amp; Style Lock:</strong>{" "}
-                  {analysis.character_and_style_lock}
-                </div>
-              )}
-              <div className="text-slate-300">
-                <strong className="text-white">Characters &amp; Subjects:</strong>{" "}
-                {analysis.reference_inventory.characters_and_monsters.join(" · ") || "Detected"}
-              </div>
-              <div className="text-slate-300">
-                <strong className="text-white">Equipment &amp; Gear:</strong>{" "}
-                {analysis.reference_inventory.equipment_and_gear.join(" · ") || "Detected"}
-              </div>
-              <div className="text-slate-300">
-                <strong className="text-white">Environment:</strong>{" "}
-                {analysis.reference_inventory.environment}
-              </div>
-            </div>
-
-            <div className="grid sm:grid-cols-2 lg:grid-cols-5 gap-2.5">
-              {analysis.shots.map((s, i) => (
-                <div
-                  key={`${s.phase}-${i}`}
-                  className="rounded-lg bg-slate-950/80 border border-cyan-500/15 p-3 space-y-1"
-                >
-                  <div className="font-telemetry text-[10px] text-amber-300 uppercase">
-                    {s.phase} · {s.timing} · {s.lens}
-                  </div>
-                  <div className="text-xs text-white leading-snug">{s.action}</div>
-                  {s.sound && (
-                    <div className="font-telemetry text-[10px] text-slate-400">
-                      SFX: {s.sound}
-                    </div>
-                  )}
-                </div>
-              ))}
-            </div>
+        {activeStatus && (
+          <div className="rounded-lg bg-slate-950 border border-slate-800 px-3.5 py-2.5 text-xs text-cyan-200">
+            {activeStatus}
           </div>
         )}
       </div>
-
-      {/* Source Raw Trailer Info */}
-      <div className="hud-panel rounded-xl p-4 font-telemetry text-xs text-slate-300 flex flex-wrap items-center justify-between gap-2">
-        <span>
-          Source raw trailer:{" "}
-          {videoStatus.exists
-            ? `Ready (${videoStatus.size_mb ?? "?"} MB)`
-            : "Optional — use Store-to-Video 20s AI Forge above"}
-        </span>
-        <span className="text-cyan-400">
-          {renderedVideos.length} videos · {generatedImages.length} promo images
-        </span>
-      </div>
-
-      {clipLog && (
-        <pre className="hud-panel rounded-xl p-4 font-telemetry text-xs text-emerald-300 whitespace-pre-wrap max-h-48 overflow-auto">
-          {clipLog}
-        </pre>
-      )}
 
       {/* Generated Images Gallery */}
       {generatedImages.length > 0 && (
         <div className="space-y-3">
-          <h3 className="font-hud text-sm uppercase tracking-wider text-cyan-200">
-            Forged Promo Images ({generatedImages.length})
+          <h3 className="text-sm font-semibold text-white">
+            Images ({generatedImages.length})
           </h3>
           <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
             {generatedImages.map((img) => (
-              <div key={img.url} className="hud-panel rounded-xl p-3 space-y-2.5">
+              <div key={img.url} className="rounded-xl bg-slate-900/75 border border-slate-800 p-3 space-y-2.5">
                 <img
                   src={img.url}
                   alt={img.name}
                   className="w-full max-h-60 object-contain rounded-lg bg-black"
                 />
-                <div className="font-telemetry text-[11px] text-white truncate">{img.name}</div>
-                <div className="flex items-center gap-2">
+                <div className="text-xs text-slate-300 truncate">{img.name}</div>
+                <div className="flex flex-wrap items-center gap-2">
                   <button
                     onClick={() =>
-                      onQuickQueueMedia(img.url, "image", `${activeApp?.name || "Game"} Promo Art`)
+                      onQuickQueueMedia(img.url, "image", `${activeApp?.name || "App"} Promo`)
                     }
                     className="flex-1 px-2.5 py-1.5 rounded-lg bg-cyan-500/20 hover:bg-cyan-500/30 border border-cyan-400/50 text-xs text-cyan-100 flex items-center justify-center gap-1"
                   >
                     <PlusCircle className="w-3.5 h-3.5" />
-                    Queue Post
+                    Use in Post
+                  </button>
+                  <button
+                    onClick={() => onEditMediaImage(img.url, img.name)}
+                    className="px-2.5 py-1.5 rounded-lg bg-slate-950 hover:bg-slate-800 border border-slate-700 text-xs text-slate-200 flex items-center gap-1"
+                  >
+                    <ImagePlus className="w-3.5 h-3.5" />
+                    Edit
                   </button>
                   <a
                     href={img.url}
                     download={img.name}
-                    className="px-2.5 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-xs text-slate-200 flex items-center gap-1"
+                    className="p-1.5 rounded-lg bg-slate-950 hover:bg-slate-800 border border-slate-700 text-slate-200"
+                    title="Download"
                   >
                     <Download className="w-3.5 h-3.5" />
                   </a>
                   <button
                     onClick={() => onDeleteMedia(img.url, img.name)}
-                    title={`Delete ${img.name}`}
-                    className="px-2.5 py-1.5 rounded-lg bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/30 text-xs text-rose-300 flex items-center gap-1"
+                    className="p-1.5 rounded-lg bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/30 text-rose-300"
+                    title="Delete"
                   >
                     <Trash2 className="w-3.5 h-3.5" />
                   </button>
@@ -605,63 +440,34 @@ export function ClipsTab({
         </div>
       )}
 
-      {/* Rendered Videos Gallery */}
-      <div className="space-y-3">
-        <h3 className="font-hud text-sm uppercase tracking-wider text-cyan-200">
-          Rendered Promo Videos ({renderedVideos.length})
-        </h3>
-        <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
-          {renderedVideos.map((vid) => (
-            <div key={vid.url} className="hud-panel rounded-xl p-3 space-y-2.5">
-              <video src={vid.url} controls className="w-full max-h-64 rounded-lg bg-black" />
-              <div className="font-telemetry text-[11px] text-white truncate">{vid.name}</div>
-              <div className="flex items-center gap-2">
-                <button
-                  onClick={() =>
-                    onQuickQueueMedia(vid.url, "video", `${activeApp?.name || "Game"} Promo Video`)
-                  }
-                  className="flex-1 px-2.5 py-1.5 rounded-lg bg-cyan-500/20 hover:bg-cyan-500/30 border border-cyan-400/50 text-xs text-cyan-100 flex items-center justify-center gap-1"
-                >
-                  <PlusCircle className="w-3.5 h-3.5" />
-                  Queue Post
-                </button>
-                <a
-                  href={vid.url}
-                  download={vid.name}
-                  className="px-2.5 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-xs text-slate-200 flex items-center gap-1"
-                >
-                  <Download className="w-3.5 h-3.5" />
-                </a>
-                <button
-                  onClick={() => onDeleteMedia(vid.url, vid.name)}
-                  title={`Delete ${vid.name}`}
-                  className="px-2.5 py-1.5 rounded-lg bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/30 text-xs text-rose-300 flex items-center gap-1"
-                >
-                  <Trash2 className="w-3.5 h-3.5" />
-                </button>
-              </div>
-            </div>
-          ))}
-        </div>
-      </div>
-
-      {clips.length > 0 && (
-        <div className="space-y-2 pt-2">
-          <h3 className="font-hud text-sm uppercase tracking-wider text-slate-300">Manifest Hooks</h3>
-          <div className="grid sm:grid-cols-2 gap-3">
-            {clips.map((c, idx) => {
-              const base = (c.file || "").split(/[/\\]/).pop() || c.id || `clip-${idx}`;
-              return (
-                <div
-                  key={c.id || `clip-${idx}`}
-                  className="hud-panel rounded-xl p-4 space-y-1"
-                >
-                  <div className="font-telemetry text-xs text-amber-400 font-semibold">{c.focus}</div>
-                  <div className="text-sm font-semibold text-white">{c.hook}</div>
-                  <div className="font-telemetry text-[11px] text-slate-500 truncate">{base}</div>
+      {/* Existing Videos if any */}
+      {renderedVideos.length > 0 && (
+        <div className="space-y-3">
+          <h3 className="text-sm font-semibold text-white">Videos ({renderedVideos.length})</h3>
+          <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
+            {renderedVideos.map((vid) => (
+              <div key={vid.url} className="rounded-xl bg-slate-900/75 border border-slate-800 p-3 space-y-2.5">
+                <video src={vid.url} controls className="w-full max-h-60 rounded-lg bg-black" />
+                <div className="text-xs text-slate-300 truncate">{vid.name}</div>
+                <div className="flex items-center gap-2">
+                  <button
+                    onClick={() =>
+                      onQuickQueueMedia(vid.url, "video", `${activeApp?.name || "App"} Video`)
+                    }
+                    className="flex-1 px-2.5 py-1.5 rounded-lg bg-cyan-500/20 hover:bg-cyan-500/30 border border-cyan-400/50 text-xs text-cyan-100 flex items-center justify-center gap-1"
+                  >
+                    <PlusCircle className="w-3.5 h-3.5" />
+                    Use in Post
+                  </button>
+                  <button
+                    onClick={() => onDeleteMedia(vid.url, vid.name)}
+                    className="p-1.5 rounded-lg bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/30 text-rose-300"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
                 </div>
-              );
-            })}
+              </div>
+            ))}
           </div>
         </div>
       )}

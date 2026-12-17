@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getRuntimeEnv, readEnvLocal, writeEnvLocal } from "@/lib/env";
-import { isPlatformSessionConnected } from "@/lib/shared-browser";
+import { getAllPlatformConnectionStatuses } from "@/lib/shared-browser";
 import { readDb, writeDb } from "@/lib/store";
 import type { IntegrationDetail } from "@/types/dashboard";
 
@@ -102,11 +102,12 @@ function validateSimple(key: string, isUrl = false): IntegrationDetail {
 }
 
 async function buildIntegrationStatus() {
-  const [gemini, brave, facebook, linkedin] = await Promise.all([
+  const [gemini, brave, facebook, linkedin, browserSessions] = await Promise.all([
     validateGemini(),
     validateBrave(),
     validateFacebook(),
-    validateLinkedIn()
+    validateLinkedIn(),
+    getAllPlatformConnectionStatuses()
   ]);
   const ayrshare = validateSimple("AYRSHARE_API_KEY");
   const webhook = validateSimple("SOCIAL_WEBHOOK_URL", true);
@@ -117,11 +118,12 @@ async function buildIntegrationStatus() {
     gemini: gemini.status === "online",
     brave: brave.status === "online",
     facebook: facebook.status === "online",
-    fbBrowser: isPlatformSessionConnected("facebook"),
-    liBrowser: isPlatformSessionConnected("linkedin"),
-    redditBrowser: isPlatformSessionConnected("reddit"),
-    igBrowser: isPlatformSessionConnected("instagram"),
+    fbBrowser: browserSessions.facebook,
+    liBrowser: browserSessions.linkedin,
+    redditBrowser: browserSessions.reddit,
+    igBrowser: browserSessions.instagram,
     linkedinCompanyUrl: db.linkedin_company_url || "",
+    redditDefaultSubreddit: db.reddit_default_subreddit || "r/playmygame",
     linkedin: linkedin.status === "online",
     ayrshare: ayrshare.status === "online",
     webhook: webhook.status === "online",
@@ -145,12 +147,18 @@ export async function POST(req: NextRequest) {
   const body = (await req.json()) as {
     values?: Record<string, string>;
     linkedin_company_url?: string;
+    reddit_default_subreddit?: string;
   };
   const incoming = body.values || {};
 
-  if (body.linkedin_company_url !== undefined) {
+  if (body.linkedin_company_url !== undefined || body.reddit_default_subreddit !== undefined) {
     const db = readDb();
-    db.linkedin_company_url = body.linkedin_company_url.trim();
+    if (body.linkedin_company_url !== undefined) {
+      db.linkedin_company_url = body.linkedin_company_url.trim();
+    }
+    if (body.reddit_default_subreddit !== undefined) {
+      db.reddit_default_subreddit = body.reddit_default_subreddit.trim();
+    }
     writeDb(db);
   }
 

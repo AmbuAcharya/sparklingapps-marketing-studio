@@ -63,6 +63,7 @@ export interface Database {
   discussions: DiscussionItem[];
   facebook_groups?: FacebookGroup[];
   linkedin_company_url?: string;
+  reddit_default_subreddit?: string;
 }
 
 const DATA_DIR = path.join(getRuntimeRoot(), "data");

@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { NextRequest, NextResponse } from "next/server";
+import { getClipsRoot, getUploadsRoot } from "@/lib/paths";
 import { AppConfig, readDb, writeDb } from "@/lib/store";
 
 export async function GET() {
@@ -51,6 +52,33 @@ export async function POST(req: NextRequest) {
   return NextResponse.json({ app: newApp }, { status: 201 });
 }
 
+export async function PATCH(req: NextRequest) {
+  const body = (await req.json()) as {
+    id?: string;
+    status?: AppConfig["status"];
+    name?: string;
+    genre?: string;
+    links?: Partial<AppConfig["links"]>;
+  };
+  if (!body.id) {
+    return NextResponse.json({ error: "Missing app id" }, { status: 400 });
+  }
+  const db = readDb();
+  const idx = db.apps.findIndex((a) => a.id === body.id);
+  if (idx < 0) {
+    return NextResponse.json({ error: "App not found" }, { status: 404 });
+  }
+  db.apps[idx] = {
+    ...db.apps[idx],
+    ...(body.status ? { status: body.status } : {}),
+    ...(body.name !== undefined ? { name: body.name.trim() } : {}),
+    ...(body.genre !== undefined ? { genre: body.genre.trim() } : {}),
+    ...(body.links ? { links: { ...db.apps[idx].links, ...body.links } } : {})
+  };
+  writeDb(db);
+  return NextResponse.json({ app: db.apps[idx] });
+}
+
 export async function DELETE(req: NextRequest) {
   const id = req.nextUrl.searchParams.get("id")?.trim();
   if (!id) {
@@ -72,14 +100,14 @@ export async function DELETE(req: NextRequest) {
   let removedFiles = 0;
 
   // Clear store cache folder
-  const storeDir = path.join(process.cwd(), "public", "uploads", "store", safeId);
+  const storeDir = path.join(getUploadsRoot(), "store", safeId);
   if (fs.existsSync(storeDir)) {
     fs.rmSync(storeDir, { recursive: true, force: true });
     removedFiles++;
   }
 
   // Clear app-specific uploads & rendered clips
-  const uploadsDir = path.join(process.cwd(), "public", "uploads");
+  const uploadsDir = getUploadsRoot();
   if (fs.existsSync(uploadsDir)) {
     for (const f of fs.readdirSync(uploadsDir)) {
       const full = path.join(uploadsDir, f);
@@ -90,7 +118,7 @@ export async function DELETE(req: NextRequest) {
     }
   }
 
-  const clipsDir = path.resolve(process.cwd(), "..", "dist", "clips");
+  const clipsDir = getClipsRoot();
   if (fs.existsSync(clipsDir)) {
     for (const f of fs.readdirSync(clipsDir)) {
       if (f.toLowerCase().includes(safeId)) {

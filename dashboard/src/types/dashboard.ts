@@ -1,4 +1,4 @@
-export type TabId = "queue" | "automations" | "discovery" | "clips" | "games" | "settings";
+export type TabId = "queue" | "clips" | "discovery" | "games" | "settings";
 
 export interface AppConfig {
   id: string;
@@ -84,6 +84,7 @@ export interface IntegrationStatus {
   redditBrowser?: boolean;
   igBrowser?: boolean;
   linkedinCompanyUrl?: string;
+  redditDefaultSubreddit?: string;
   linkedin: boolean;
   brave: boolean;
   ayrshare: boolean;
@@ -98,33 +99,24 @@ export interface IntegrationStatus {
   };
 }
 
-export type SubagentId =
-  | "COPY-01"
-  | "RECON-02"
-  | "FORGE-03"
-  | "BROWSER-04"
-  | "DISPATCH-05";
+export type PublishStepState = "pending" | "posting" | "done" | "draft" | "error" | "skipped";
 
-export type SubagentStatus = "STANDBY" | "ACTIVE" | "EXECUTING" | "COMPLETE" | "ALERT";
-
-export interface SubagentNode {
-  id: SubagentId;
-  codename: string;
-  role: string;
-  status: SubagentStatus;
-  lastTask: string;
-}
-
-export interface AgentLogEntry {
-  id: string;
-  timestamp: string;
-  agent: SubagentId | "CORE-OS";
-  level: "info" | "success" | "warn" | "error";
-  message: string;
+export interface PublishJob {
+  jobId: string;
+  createdAt: number;
+  totalItems: number;
+  completedItems: number;
+  percent: number;
+  stage: string;
+  detail: string;
+  done: boolean;
+  platformStatuses: Record<string, PublishStepState>;
+  results: Record<string, string>;
+  errors: Record<string, string>;
 }
 
 export const ALL_PLATFORMS = [
-  { id: "facebook", label: "Facebook Page" },
+  { id: "facebook", label: "Facebook" },
   { id: "linkedin", label: "LinkedIn" },
   { id: "instagram", label: "Instagram" },
   { id: "reddit", label: "Reddit" }

@@ -29,7 +29,7 @@ export function KeyWarningBanner({ title, detail, onOpenSettings }: KeyWarningBa
           <strong className="font-semibold">
             {isInvalid ? `${title} Invalid:` : `${title} Missing:`}
           </strong>{" "}
-          {detail?.error || `Add your ${title} in Neural Links to enable live execution.`}
+          {detail?.error || `Add your own ${title} in Connections & Keys to generate posts and images.`}
         </span>
       </div>
       <button
@@ -37,7 +37,7 @@ export function KeyWarningBanner({ title, detail, onOpenSettings }: KeyWarningBa
         className="px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-cyan-400/40 text-cyan-200 font-semibold flex items-center gap-1.5 shrink-0"
       >
         <KeyRound className="w-3.5 h-3.5" />
-        Configure in Neural Links
+        Add Gemini Key
       </button>
     </div>
   );

@@ -2,13 +2,11 @@
 
 import { useState } from "react";
 import {
-  Bot,
   Check,
   CheckCircle2,
   ClipboardCheck,
   Copy,
-  Download,
-  ExternalLink,
+  ImagePlus,
   Pencil,
   Plus,
   Send,
@@ -39,8 +37,9 @@ interface QueueTabProps {
   groups: FacebookGroup[];
   integrations: IntegrationStatus;
   busy: string | null;
-  fbBrowserAutoSubmit: boolean;
-  setFbBrowserAutoSubmit: (v: boolean) => void;
+  publishingQueueIds: string[];
+  autoPostEnabled: boolean;
+  setAutoPostEnabled: (v: boolean) => void;
   onGenerateBatch: () => void;
   onPublishAllApproved: () => void;
   onComposePost: (payload: {
@@ -58,11 +57,8 @@ interface QueueTabProps {
   onTogglePlatform: (item: QueueItem, platform: string) => void;
   onPublish: (item: QueueItem) => void;
   onCopyCaption: (item: QueueItem) => void;
-  onDownloadMedia: (item: QueueItem) => void;
-  onBrowserPostFeed: (item: QueueItem) => void;
+  onEditImage: (item: QueueItem) => void;
   onBrowserPostGroup: (item: QueueItem, groupUrl: string, groupName: string) => void;
-  onBrowserPostLinkedInCompany: (item: QueueItem) => void;
-  onGoToGroupsSettings: () => void;
   onRequireLogin: (platformLabel: string) => void;
 }
 
@@ -77,8 +73,9 @@ export function QueueTab({
   groups,
   integrations,
   busy,
-  fbBrowserAutoSubmit,
-  setFbBrowserAutoSubmit,
+  publishingQueueIds,
+  autoPostEnabled,
+  setAutoPostEnabled,
   onGenerateBatch,
   onPublishAllApproved,
   onComposePost,
@@ -89,11 +86,8 @@ export function QueueTab({
   onTogglePlatform,
   onPublish,
   onCopyCaption,
-  onDownloadMedia,
-  onBrowserPostFeed,
+  onEditImage,
   onBrowserPostGroup,
-  onBrowserPostLinkedInCompany,
-  onGoToGroupsSettings,
   onRequireLogin
 }: QueueTabProps) {
   const [composerOpen, setComposerOpen] = useState(false);
@@ -115,7 +109,7 @@ export function QueueTab({
   async function handleComposeSubmit(e: React.FormEvent) {
     e.preventDefault();
     const ok = await onComposePost({
-      app_id: composeAppId,
+      app_id: selectedApp === "all" ? composeAppId : selectedApp,
       title_or_hook: composeHook,
       body: composeBody,
       media_url: composeMediaUrl,
@@ -160,44 +154,41 @@ export function QueueTab({
     return false;
   }
 
-  const anyPlatformLinked = ALL_PLATFORMS.some((p) => isPlatformLinked(p.id));
-
   return (
-    <div className="space-y-6">
+    <div className="space-y-5">
+      {/* Header & Main Controls */}
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h2 className="font-hud text-xl md:text-2xl font-bold tracking-wide text-white uppercase">
-            AI Growth Queue &amp; Auto-Publish
-          </h2>
-          <p className="font-telemetry text-xs text-slate-400 mt-1">
-            AI analyzes your product market, crafts human-sounding posts, and auto-dispatches to all linked social accounts.
+          <h2 className="text-xl md:text-2xl font-bold text-white">Posts &amp; Queue</h2>
+          <p className="text-xs text-slate-400 mt-0.5">
+            Create, review, edit images, and publish to connected social platforms in the background.
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
-          {/* Auto-Post On/Off Toggle Switch */}
+          {/* Auto-Post On/Off Switch */}
           <button
             type="button"
             role="switch"
-            aria-checked={fbBrowserAutoSubmit}
-            onClick={() => setFbBrowserAutoSubmit(!fbBrowserAutoSubmit)}
-            title="Switch Auto-Post ON (submits automatically) or OFF (pauses as Safe Draft before posting)"
-            className={`px-3 py-2 rounded-lg font-telemetry text-xs border flex items-center gap-2.5 transition-all ${
-              fbBrowserAutoSubmit
-                ? "border-emerald-400/60 bg-emerald-500/15 text-emerald-200 shadow-[0_0_14px_rgba(16,185,129,0.2)]"
-                : "border-slate-600 bg-slate-900/90 text-slate-300 hover:border-cyan-400/50"
+            aria-checked={autoPostEnabled}
+            onClick={() => setAutoPostEnabled(!autoPostEnabled)}
+            title="ON publishes automatically. OFF opens drafts in browser for final review."
+            className={`px-3 py-2 rounded-lg text-xs font-medium border flex items-center gap-2 transition-all ${
+              autoPostEnabled
+                ? "border-emerald-400/60 bg-emerald-500/15 text-emerald-200"
+                : "border-slate-700 bg-slate-900 text-slate-300 hover:border-slate-500"
             }`}
           >
             <ShieldCheck className="h-4 w-4" />
-            <span>Auto-Post: {fbBrowserAutoSubmit ? "ON" : "OFF"}</span>
+            <span>Auto-Post: {autoPostEnabled ? "ON" : "OFF"}</span>
             <span
               className={`inline-flex h-4 w-7 items-center rounded-full p-0.5 transition-colors ${
-                fbBrowserAutoSubmit ? "bg-emerald-500" : "bg-slate-700"
+                autoPostEnabled ? "bg-emerald-500" : "bg-slate-700"
               }`}
             >
               <span
                 className={`h-3 w-3 rounded-full bg-white transition-transform ${
-                  fbBrowserAutoSubmit ? "translate-x-3" : "translate-x-0"
+                  autoPostEnabled ? "translate-x-3" : "translate-x-0"
                 }`}
               />
             </span>
@@ -205,52 +196,47 @@ export function QueueTab({
 
           <button
             onClick={() => setComposerOpen((v) => !v)}
-            className="px-3.5 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 border border-cyan-500/30 text-sm font-medium text-cyan-100 flex items-center gap-2"
+            className="px-3.5 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-xs font-medium text-white flex items-center gap-1.5"
           >
             <Plus className="h-4 w-4 text-cyan-400" />
-            New Mission Post
+            New Post
           </button>
 
           <button
             onClick={onGenerateBatch}
             disabled={busy === "generate"}
-            className="px-3.5 py-2 rounded-lg bg-cyan-500/20 hover:bg-cyan-500/30 border border-cyan-400/60 disabled:opacity-50 text-sm font-medium text-cyan-100 flex items-center gap-2 shadow-[0_0_18px_rgba(0,240,255,0.18)]"
+            className="px-3.5 py-2 rounded-lg bg-cyan-500/20 hover:bg-cyan-500/30 border border-cyan-400/60 disabled:opacity-50 text-xs font-semibold text-cyan-100 flex items-center gap-1.5"
           >
             <Sparkles className="h-4 w-4 text-cyan-300" />
-            {busy === "generate" ? "COPY-01 Synthesizing..." : "Deploy COPY-01 (5 Posts)"}
+            {busy === "generate" ? "Generating..." : "Generate 5 Posts"}
           </button>
 
           {approvedCount > 0 && (
             <button
               onClick={onPublishAllApproved}
-              disabled={busy === "publish-all"}
-              className="px-3.5 py-2 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/60 disabled:opacity-50 text-sm font-medium text-emerald-100 flex items-center gap-2"
+              className="px-3.5 py-2 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/60 text-xs font-semibold text-emerald-100 flex items-center gap-1.5"
             >
               <Send className="h-4 w-4 text-emerald-300" />
-              {busy === "publish-all" ? "Dispatching..." : `Dispatch All (${approvedCount})`}
+              Publish Approved ({approvedCount})
             </button>
           )}
         </div>
       </div>
 
-      {/* Connected Social Accounts Strip */}
-      <div className="hud-panel rounded-xl px-4 py-3 flex flex-wrap items-center justify-between gap-3">
-        <span className="font-telemetry text-[11px] uppercase tracking-wider text-slate-300">
-          Connected AI Channels:
-        </span>
+      {/* Simple Connected Accounts Summary */}
+      <div className="rounded-xl bg-slate-900/70 border border-slate-800 px-4 py-2.5 flex flex-wrap items-center justify-between gap-2">
+        <span className="text-xs text-slate-400">Accounts:</span>
         <div className="flex flex-wrap items-center gap-2">
           {ALL_PLATFORMS.map((p) => {
             const linked = isPlatformLinked(p.id);
             return (
               <button
                 key={p.id}
-                onClick={() => {
-                  if (!linked) onRequireLogin(p.label);
-                }}
-                className={`px-2.5 py-1 rounded-full font-telemetry text-[11px] border flex items-center gap-1.5 transition ${
+                onClick={() => onRequireLogin(p.label)}
+                className={`px-2.5 py-1 rounded-full text-[11px] border flex items-center gap-1.5 transition ${
                   linked
-                    ? "border-emerald-400/50 bg-emerald-500/15 text-emerald-200 cursor-default"
-                    : "border-amber-400/50 bg-amber-500/10 text-amber-200 hover:bg-amber-500/20 cursor-pointer"
+                    ? "border-emerald-400/40 bg-emerald-500/10 text-emerald-200 hover:bg-emerald-500/20"
+                    : "border-amber-400/40 bg-amber-500/10 text-amber-200 hover:bg-amber-500/20"
                 }`}
               >
                 <span
@@ -258,20 +244,21 @@ export function QueueTab({
                     linked ? "bg-emerald-400" : "bg-amber-400"
                   }`}
                 />
-                {p.label}: {linked ? "LINKED" : "LOGIN REQUIRED"}
+                {p.label}: {linked ? "Connected" : "Connect"}
               </button>
             );
           })}
         </div>
       </div>
 
-      {/* Composer */}
+      {/* New Post Composer */}
       {composerOpen && (
-        <form onSubmit={handleComposeSubmit} className="hud-panel rounded-xl p-5 space-y-4">
+        <form
+          onSubmit={handleComposeSubmit}
+          className="rounded-xl bg-slate-900/80 border border-cyan-500/30 p-5 space-y-4"
+        >
           <div className="flex items-center justify-between">
-            <h3 className="font-hud text-sm uppercase tracking-wider text-cyan-200">
-              Compose Custom Payload
-            </h3>
+            <h3 className="text-sm font-semibold text-white">Create Post</h3>
             <button
               type="button"
               onClick={() => setComposerOpen(false)}
@@ -281,15 +268,13 @@ export function QueueTab({
             </button>
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
             <div>
-              <label className="font-telemetry text-[11px] text-cyan-300/80 block mb-1">
-                Target Game
-              </label>
+              <label className="text-[11px] text-slate-400 block mb-1">App</label>
               <select
                 value={selectedApp === "all" ? composeAppId : selectedApp}
                 onChange={(e) => setComposeAppId(e.target.value)}
-                className="w-full rounded-lg bg-slate-950 border border-cyan-500/30 px-3 py-2 text-sm text-white"
+                className="w-full rounded-lg bg-slate-950 border border-slate-700 px-3 py-2 text-sm text-white"
               >
                 {apps.map((a) => (
                   <option key={a.id} value={a.id}>
@@ -299,37 +284,31 @@ export function QueueTab({
               </select>
             </div>
             <div>
-              <label className="font-telemetry text-[11px] text-cyan-300/80 block mb-1">
-                Hook / Headline
-              </label>
+              <label className="text-[11px] text-slate-400 block mb-1">Headline</label>
               <input
                 value={composeHook}
                 onChange={(e) => setComposeHook(e.target.value)}
-                placeholder="e.g. Conquer The Ember Vault — 100% Offline"
-                className="w-full rounded-lg bg-slate-950 border border-cyan-500/30 px-3 py-2 text-sm text-white"
+                placeholder="Post title or hook..."
+                className="w-full rounded-lg bg-slate-950 border border-slate-700 px-3 py-2 text-sm text-white"
               />
             </div>
           </div>
 
           <div>
-            <label className="font-telemetry text-[11px] text-cyan-300/80 block mb-1">
-              Post Caption
-            </label>
+            <label className="text-[11px] text-slate-400 block mb-1">Caption</label>
             <textarea
               required
               rows={4}
               value={composeBody}
               onChange={(e) => setComposeBody(e.target.value)}
-              placeholder="Write your promotional copy, store links, and hashtags..."
-              className="w-full rounded-lg bg-slate-950 border border-cyan-500/30 px-3 py-2 text-sm text-white"
+              placeholder="Write your post copy, store links, and hashtags..."
+              className="w-full rounded-lg bg-slate-950 border border-slate-700 px-3 py-2 text-sm text-white"
             />
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-end">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3 items-end">
             <div>
-              <label className="font-telemetry text-[11px] text-cyan-300/80 block mb-1">
-                Attach Existing Clip or Image
-              </label>
+              <label className="text-[11px] text-slate-400 block mb-1">Attach Media</label>
               <select
                 value={composeMediaUrl}
                 onChange={(e) => {
@@ -338,7 +317,7 @@ export function QueueTab({
                   const found = mediaAssets.find((m) => m.url === val);
                   setComposeMediaType(found ? found.type : "none");
                 }}
-                className="w-full rounded-lg bg-slate-950 border border-cyan-500/30 px-3 py-2 text-sm text-white"
+                className="w-full rounded-lg bg-slate-950 border border-slate-700 px-3 py-2 text-sm text-white"
               >
                 <option value="">No media (text only)</option>
                 {mediaAssets.map((m) => (
@@ -350,12 +329,9 @@ export function QueueTab({
             </div>
 
             <div>
-              <label className="font-telemetry text-[11px] text-cyan-300/80 block mb-1">
-                Or Upload New Media
-              </label>
-              <label className="flex items-center justify-center gap-2 rounded-lg border border-dashed border-cyan-500/40 bg-slate-950/60 px-3 py-2 text-xs text-cyan-200 hover:border-cyan-400 cursor-pointer">
+              <label className="flex items-center justify-center gap-2 rounded-lg border border-dashed border-slate-600 bg-slate-950 px-3 py-2 text-xs text-slate-300 hover:border-cyan-400 cursor-pointer">
                 <Upload className="h-4 w-4 text-cyan-400" />
-                <span>{busy === "upload" ? "Uploading..." : "Choose image or .mp4"}</span>
+                <span>{busy === "upload" ? "Uploading..." : "Upload Image or Video"}</span>
                 <input
                   type="file"
                   accept="image/*,video/mp4"
@@ -366,10 +342,7 @@ export function QueueTab({
             </div>
           </div>
 
-          <div>
-            <label className="font-telemetry text-[11px] text-cyan-300/80 block mb-2">
-              Target Channels
-            </label>
+          <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex flex-wrap gap-2">
               {ALL_PLATFORMS.map((p) => {
                 const active = composePlatforms.includes(p.id);
@@ -384,7 +357,7 @@ export function QueueTab({
                     }
                     className={`px-3 py-1.5 rounded-lg text-xs border transition ${
                       active
-                        ? "bg-cyan-500/20 border-cyan-400/60 text-cyan-200"
+                        ? "bg-cyan-500/20 border-cyan-400/60 text-cyan-100"
                         : "bg-slate-950 border-slate-700 text-slate-400"
                     }`}
                   >
@@ -393,43 +366,42 @@ export function QueueTab({
                 );
               })}
             </div>
-          </div>
 
-          <div className="flex justify-end">
             <button
               type="submit"
               disabled={busy === "compose"}
-              className="px-4 py-2 rounded-lg bg-cyan-500 hover:bg-cyan-400 text-slate-950 text-sm font-bold"
+              className="px-4 py-2 rounded-lg bg-cyan-500 hover:bg-cyan-400 text-slate-950 text-xs font-bold"
             >
-              {busy === "compose" ? "Queuing..." : "Queue Payload"}
+              {busy === "compose" ? "Adding..." : "Add to Queue"}
             </button>
           </div>
         </form>
       )}
 
-      {/* Status Filter Tabs */}
+      {/* Filter Tabs */}
       <div className="flex flex-wrap gap-2">
         {(["pending_approval", "approved", "published", "rejected", "all"] as const).map((s) => (
           <button
             key={s}
             onClick={() => setStatusFilter(s)}
-            className={`px-3 py-1.5 rounded-lg font-telemetry text-xs border transition ${
+            className={`px-3 py-1.5 rounded-lg text-xs font-medium border transition ${
               statusFilter === s
-                ? "bg-cyan-500/20 border-cyan-400/60 text-cyan-200"
-                : "bg-slate-900/70 border-slate-800 text-slate-400 hover:text-white"
+                ? "bg-cyan-500/20 border-cyan-400/60 text-cyan-100"
+                : "bg-slate-900 border-slate-800 text-slate-400 hover:text-white"
             }`}
           >
-            {s.replace("_", " ").toUpperCase()}
+            {s === "pending_approval"
+              ? "Pending"
+              : s.charAt(0).toUpperCase() + s.slice(1)}
           </button>
         ))}
       </div>
 
-      {/* Queue Cards */}
+      {/* Queue List */}
       {filteredQueue.length === 0 ? (
-        <div className="hud-panel rounded-xl p-10 text-center text-slate-400 text-sm">
-          No payloads in <span className="text-cyan-300 font-telemetry">{statusFilter}</span>. Click{" "}
-          <strong className="text-white">Deploy COPY-01 (5 Posts)</strong> or{" "}
-          <strong className="text-white">New Mission Post</strong>.
+        <div className="rounded-xl bg-slate-900/60 border border-slate-800 p-10 text-center text-slate-400 text-sm">
+          No posts in this view. Click <strong className="text-white">Generate 5 Posts</strong> or{" "}
+          <strong className="text-white">New Post</strong>.
         </div>
       ) : (
         <div className="grid gap-4">
@@ -437,21 +409,24 @@ export function QueueTab({
             const isEditing = editingId === item.queue_id;
             const selectedGroup = getSelectedGroup(item.queue_id);
             const activePlatforms = item.platforms || ["facebook", "linkedin"];
-            const isFeedBusy = busy === `fb-feed-${item.queue_id}`;
+            const isPublishingItem = publishingQueueIds.includes(item.queue_id);
             const isGroupBusy = busy === `fb-group-${item.queue_id}`;
-            const isLiBusy = busy === `li-company-${item.queue_id}`;
+            const hasImage = Boolean(item.media_url && item.media_type !== "video");
 
             return (
-              <div key={item.queue_id} className="hud-panel rounded-xl p-5 flex flex-col gap-4">
+              <div
+                key={item.queue_id}
+                className="rounded-xl bg-slate-900/75 border border-slate-800 p-5 flex flex-col gap-4"
+              >
+                {/* Card Header */}
                 <div className="flex flex-wrap items-start justify-between gap-3">
                   <div>
-                    <div className="flex flex-wrap items-center gap-2 font-telemetry text-[11px] mb-1.5">
-                      <span className="px-2 py-0.5 rounded bg-cyan-500/15 border border-cyan-400/30 text-cyan-300 uppercase">
-                        {item.channel}
+                    <div className="flex flex-wrap items-center gap-2 text-[11px] mb-1">
+                      <span className="px-2 py-0.5 rounded bg-slate-800 text-slate-300 font-medium">
+                        {apps.find((a) => a.id === item.app_id)?.name || item.app_id}
                       </span>
-                      <span className="text-slate-400">{item.app_id}</span>
                       <span
-                        className={`px-2 py-0.5 rounded border uppercase ${
+                        className={`px-2 py-0.5 rounded border capitalize ${
                           item.status === "published"
                             ? "border-emerald-400/40 bg-emerald-500/15 text-emerald-300"
                             : item.status === "approved"
@@ -474,25 +449,41 @@ export function QueueTab({
                         setEditHook(item.title_or_hook);
                         setEditBody(item.body);
                       }}
-                      className="px-2.5 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-xs text-slate-300 flex items-center gap-1"
+                      className="px-2.5 py-1.5 rounded-lg bg-slate-950 hover:bg-slate-800 border border-slate-700 text-xs text-slate-300 flex items-center gap-1"
                     >
                       <Pencil className="h-3.5 w-3.5" />
-                      {isEditing ? "Cancel" : "Edit"}
+                      {isEditing ? "Cancel" : "Edit Text"}
+                    </button>
+                    <button
+                      onClick={() => handleCopy(item)}
+                      className="px-2.5 py-1.5 rounded-lg bg-slate-950 hover:bg-slate-800 border border-slate-700 text-xs text-slate-300 flex items-center gap-1"
+                    >
+                      {copiedId === item.queue_id ? (
+                        <>
+                          <ClipboardCheck className="h-3.5 w-3.5 text-emerald-400" />
+                          Copied
+                        </>
+                      ) : (
+                        <>
+                          <Copy className="h-3.5 w-3.5" />
+                          Copy
+                        </>
+                      )}
                     </button>
                     <button
                       onClick={() => onDeleteItem(item.queue_id)}
                       disabled={busy === item.queue_id}
-                      className="px-2.5 py-1.5 rounded-lg bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/30 text-xs text-rose-300 flex items-center gap-1"
+                      className="p-1.5 rounded-lg bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/30 text-rose-300"
+                      title="Delete post"
                     >
                       <Trash2 className="h-3.5 w-3.5" />
-                      Delete
                     </button>
                   </div>
                 </div>
 
-                {/* Body / Editor */}
+                {/* Body & Media */}
                 <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 items-start">
-                  <div className="lg:col-span-2 space-y-3">
+                  <div className={item.media_url ? "lg:col-span-2 space-y-3" : "lg:col-span-3 space-y-3"}>
                     {isEditing ? (
                       <div className="space-y-2.5">
                         <input
@@ -513,23 +504,21 @@ export function QueueTab({
                           }}
                           className="px-3.5 py-1.5 rounded-lg bg-cyan-500 text-slate-950 text-xs font-bold"
                         >
-                          Save Payload
+                          Save Changes
                         </button>
                       </div>
                     ) : (
-                      <pre className="whitespace-pre-wrap font-sans text-sm text-slate-200 bg-slate-950/80 border border-cyan-500/15 rounded-lg p-3.5 leading-relaxed">
+                      <pre className="whitespace-pre-wrap font-sans text-sm text-slate-200 bg-slate-950/70 border border-slate-800 rounded-lg p-3.5 leading-relaxed">
                         {item.body}
                       </pre>
                     )}
 
-                    {/* Platform Selector */}
+                    {/* Target Platforms */}
                     <div className="flex flex-wrap items-center gap-2">
-                      <span className="font-telemetry text-[11px] text-slate-400 mr-1">
-                        API Channels:
-                      </span>
+                      <span className="text-xs text-slate-400 mr-1">Publish to:</span>
                       {ALL_PLATFORMS.map((p) => {
                         const linked = isPlatformLinked(p.id);
-                        const enabled = linked && activePlatforms.includes(p.id);
+                        const enabled = activePlatforms.includes(p.id);
                         return (
                           <button
                             key={p.id}
@@ -543,75 +532,74 @@ export function QueueTab({
                             title={
                               linked
                                 ? `Toggle ${p.label}`
-                                : `${p.label} is not linked. Click to log in in Settings.`
+                                : `Connect ${p.label} in Connections & Keys`
                             }
-                            className={`px-2.5 py-1 rounded text-[11px] border transition ${
-                              enabled
-                                ? "bg-cyan-500/15 border-cyan-400/50 text-cyan-200"
+                            className={`px-2.5 py-1 rounded-md text-xs border transition flex items-center gap-1.5 ${
+                              enabled && linked
+                                ? "bg-cyan-500/20 border-cyan-400/60 text-cyan-100"
                                 : linked
-                                ? "bg-slate-950 border-slate-800 text-slate-400"
-                                : "bg-slate-950/60 border-amber-500/30 text-amber-300/70"
+                                ? "bg-slate-950 border-slate-700 text-slate-400 hover:text-white"
+                                : "bg-slate-950/60 border-amber-500/30 text-amber-300/80"
                             }`}
                           >
                             {p.label}
-                            {!linked ? " (Login)" : ""}
+                            {!linked && <span className="text-[10px]">(Connect)</span>}
                           </button>
                         );
                       })}
                     </div>
                   </div>
 
-                  {/* Media Preview */}
-                  {item.media_url ? (
-                    <div className="rounded-lg border border-cyan-500/20 bg-black overflow-hidden">
+                  {/* Media Preview + Edit Image */}
+                  {item.media_url && (
+                    <div className="rounded-lg border border-slate-800 bg-black overflow-hidden space-y-2 p-2">
                       {item.media_type === "video" ? (
                         <video
                           src={item.media_url}
                           controls
                           preload="metadata"
-                          className="w-full max-h-52 object-contain bg-black"
+                          className="w-full max-h-52 object-contain rounded"
                         />
                       ) : (
                         <img
                           src={item.media_url}
                           alt={item.title_or_hook}
-                          className="w-full max-h-52 object-contain"
+                          className="w-full max-h-52 object-contain rounded"
                         />
                       )}
+                      {hasImage && (
+                        <button
+                          type="button"
+                          onClick={() => onEditImage(item)}
+                          className="w-full py-1.5 rounded-md bg-slate-900 hover:bg-slate-800 border border-cyan-500/40 text-xs font-medium text-cyan-200 flex items-center justify-center gap-1.5"
+                        >
+                          <ImagePlus className="h-3.5 w-3.5" />
+                          Edit Image
+                        </button>
+                      )}
                     </div>
-                  ) : null}
+                  )}
                 </div>
 
-                {/* Action Bar: Personal FB Browser Agent + Copy/Download + API Publish */}
-                <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-cyan-500/15">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <button
-                      onClick={() => {
-                        if (!integrations.fbBrowser) {
-                          onRequireLogin("Facebook");
-                          return;
-                        }
-                        onBrowserPostFeed(item);
-                      }}
-                      disabled={isFeedBusy}
-                      className={`px-3 py-1.5 rounded-lg border disabled:opacity-50 text-xs font-semibold flex items-center gap-1.5 ${
-                        integrations.fbBrowser
-                          ? "bg-blue-600/25 hover:bg-blue-600/35 border-blue-400/60 text-blue-100 shadow-[0_0_12px_rgba(59,130,246,0.2)]"
-                          : "bg-slate-900/70 border-amber-500/30 text-amber-200/80"
-                      }`}
-                    >
-                      <Bot className="h-3.5 w-3.5 text-blue-300" />
-                      {isFeedBusy
-                        ? "BROWSER-04 Running..."
-                        : !integrations.fbBrowser
-                        ? "FB Feed (Login)"
-                        : fbBrowserAutoSubmit
-                        ? "Auto-Post Feed"
-                        : "FB Feed Agent"}
-                    </button>
+                {/* Publish Results Badge Row */}
+                {item.publish_results && Object.keys(item.publish_results).length > 0 && (
+                  <div className="flex flex-wrap gap-2 text-[11px]">
+                    {Object.entries(item.publish_results).map(([plat, result]) => (
+                      <span
+                        key={plat}
+                        className="px-2 py-0.5 rounded bg-emerald-500/10 border border-emerald-500/30 text-emerald-300"
+                      >
+                        {plat}: {result}
+                      </span>
+                    ))}
+                  </div>
+                )}
 
-                    {groups.length > 0 ? (
-                      <div className="flex items-center gap-1.5 bg-slate-950 border border-indigo-500/30 rounded-lg px-2 py-1">
+                {/* Bottom Actions */}
+                <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-slate-800">
+                  <div className="flex flex-wrap items-center gap-2">
+                    {groups.length > 0 && (
+                      <div className="flex items-center gap-1.5 bg-slate-950 border border-slate-700 rounded-lg px-2 py-1">
                         <Users className="h-3.5 w-3.5 text-indigo-300" />
                         <select
                           value={selectedGroup?.id || ""}
@@ -621,7 +609,7 @@ export function QueueTab({
                               [item.queue_id]: e.target.value
                             }))
                           }
-                          className="bg-transparent text-xs text-slate-200 focus:outline-none max-w-[160px]"
+                          className="bg-transparent text-xs text-slate-200 focus:outline-none max-w-[150px]"
                         >
                           {groups.map((g) => (
                             <option key={g.id} value={g.id} className="bg-slate-900">
@@ -636,88 +624,14 @@ export function QueueTab({
                             }
                           }}
                           disabled={isGroupBusy || !selectedGroup}
-                          className="px-2.5 py-1 rounded bg-indigo-500/25 hover:bg-indigo-500/35 border border-indigo-400/50 text-xs font-semibold text-indigo-100 flex items-center gap-1"
+                          className="px-2 py-1 rounded bg-indigo-500/20 hover:bg-indigo-500/30 text-xs text-indigo-200"
                         >
-                          <Bot className="h-3 w-3" />
-                          {isGroupBusy ? "Running..." : "FB Group Agent"}
+                          {isGroupBusy ? "Posting..." : "Post to Group"}
                         </button>
                       </div>
-                    ) : (
-                      <button
-                        onClick={onGoToGroupsSettings}
-                        className="px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-xs text-slate-300 flex items-center gap-1.5"
-                      >
-                        <Users className="h-3.5 w-3.5" />
-                        Add FB Groups
-                      </button>
-                    )}
-
-                    <button
-                      onClick={() => {
-                        if (!integrations.liBrowser) {
-                          onRequireLogin("LinkedIn");
-                          return;
-                        }
-                        onBrowserPostLinkedInCompany(item);
-                      }}
-                      disabled={isLiBusy}
-                      className={`px-3 py-1.5 rounded-lg border disabled:opacity-50 text-xs font-semibold flex items-center gap-1.5 ${
-                        integrations.liBrowser
-                          ? "bg-sky-600/25 hover:bg-sky-600/35 border-sky-400/60 text-sky-100"
-                          : "bg-slate-900/70 border-amber-500/30 text-amber-200/80"
-                      }`}
-                    >
-                      <Bot className="h-3.5 w-3.5 text-sky-300" />
-                      {isLiBusy
-                        ? "BROWSER-04 Running..."
-                        : !integrations.liBrowser
-                        ? "LinkedIn (Login)"
-                        : fbBrowserAutoSubmit
-                        ? "Auto-Post LinkedIn"
-                        : "LinkedIn Page Agent"}
-                    </button>
-
-                    <button
-                      onClick={() => handleCopy(item)}
-                      className="px-2.5 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-xs text-slate-200 flex items-center gap-1.5"
-                    >
-                      {copiedId === item.queue_id ? (
-                        <>
-                          <ClipboardCheck className="h-3.5 w-3.5 text-emerald-400" />
-                          Copied
-                        </>
-                      ) : (
-                        <>
-                          <Copy className="h-3.5 w-3.5" />
-                          Copy
-                        </>
-                      )}
-                    </button>
-
-                    {item.media_url && (
-                      <button
-                        onClick={() => onDownloadMedia(item)}
-                        className="px-2.5 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-xs text-slate-200 flex items-center gap-1.5"
-                      >
-                        <Download className="h-3.5 w-3.5" />
-                        Media
-                      </button>
-                    )}
-
-                    {item.target_url && (
-                      <a
-                        href={item.target_url}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="px-2.5 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-xs text-slate-300 flex items-center gap-1"
-                      >
-                        <ExternalLink className="h-3 w-3" />
-                        Thread
-                      </a>
                     )}
                   </div>
 
-                  {/* Approval & Direct API Dispatch */}
                   <div className="flex flex-wrap items-center gap-2">
                     {item.status !== "approved" && item.status !== "published" && (
                       <button
@@ -739,33 +653,24 @@ export function QueueTab({
                         Reject
                       </button>
                     )}
+
                     {item.status !== "published" ? (
                       <button
-                        onClick={() => {
-                          if (!anyPlatformLinked) {
-                            onRequireLogin("at least one social account (Facebook, LinkedIn, Instagram, or Reddit)");
-                            return;
-                          }
-                          onPublish(item);
-                        }}
-                        disabled={busy === item.queue_id}
-                        className={`px-3.5 py-1.5 rounded-lg border text-xs font-semibold flex items-center gap-1.5 ${
-                          anyPlatformLinked
-                            ? "bg-cyan-500/20 hover:bg-cyan-500/30 border-cyan-400/60 text-cyan-100"
-                            : "bg-slate-900/70 border-amber-500/40 text-amber-200"
-                        }`}
+                        onClick={() => onPublish(item)}
+                        disabled={isPublishingItem}
+                        className="px-4 py-1.5 rounded-lg bg-cyan-500 hover:bg-cyan-400 disabled:opacity-50 text-slate-950 text-xs font-bold flex items-center gap-1.5"
                       >
                         <Send className="h-3.5 w-3.5" />
-                        {busy === item.queue_id
-                          ? "Dispatching..."
-                          : anyPlatformLinked
-                          ? "API Dispatch"
-                          : "API Dispatch (Login Required)"}
+                        {isPublishingItem
+                          ? "Publishing..."
+                          : autoPostEnabled
+                          ? "Publish Now"
+                          : "Open Drafts"}
                       </button>
                     ) : (
-                      <span className="font-telemetry text-xs text-emerald-300 flex items-center gap-1">
-                        <CheckCircle2 className="h-3.5 w-3.5" />
-                        Dispatched
+                      <span className="text-xs text-emerald-300 flex items-center gap-1 font-medium">
+                        <CheckCircle2 className="h-4 w-4" />
+                        Published
                       </span>
                     )}
                   </div>
