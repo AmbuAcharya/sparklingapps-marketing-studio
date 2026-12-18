@@ -590,23 +590,60 @@ export async function publishRedditBrowser(opts: {
   const titleText = (title || item.title_or_hook || "App update").slice(0, 290);
   const postBody = bodyText?.trim() || item.body;
 
-  // Attach image if image/video tab exists on modern Reddit and post has an image
+  // Attach image/video on modern Reddit (Images & Video tab -> filechooser or dropzone input)
   let mediaAttached = false;
   if (mediaPath && /\.(png|jpe?g|webp|mp4|mov)$/i.test(mediaPath)) {
     const imgTab = page
       .locator(
-        'button:has-text("Images & Video"), [role="tab"]:has-text("Images"), a:has-text("Images & Video")'
+        '[role="tab"]:has-text("Image"), button:has-text("Images & Video"), button:has-text("Images & video"), a[href*="type=IMAGE"]'
       )
       .first();
     if ((await imgTab.count()) > 0 && (await imgTab.isVisible().catch(() => false))) {
       await imgTab.click().catch(() => {});
-      await page.waitForTimeout(800);
-      const fileInput = page.locator('input[type="file"]').first();
+      await page.waitForTimeout(1000);
+    }
+
+    // Prefer clicking the Upload trigger with filechooser so Reddit's Shadow DOM / dropzone binds the file
+    const uploadBtn = page
+      .locator(
+        'r-post-media-input button:has-text("Upload"), button:has-text("Upload"), button[aria-label*="Upload" i], [data-testid="media-upload-button"]'
+      )
+      .first();
+    if ((await uploadBtn.count()) > 0 && (await uploadBtn.isVisible().catch(() => false))) {
+      const chooserPromise = page.waitForEvent("filechooser", { timeout: 4000 }).catch(() => null);
+      await uploadBtn.click().catch(() => {});
+      const chooser = await chooserPromise;
+      if (chooser) {
+        await chooser.setFiles(mediaPath);
+        mediaAttached = true;
+      }
+    }
+
+    // Fallback: setInputFiles directly on the media dropzone file input (avoid .first() which can hit hidden inputs)
+    if (!mediaAttached) {
+      const fileInput = page
+        .locator(
+          'r-post-media-input input[type="file"], input[type="file"][accept*="image"], input[type="file"]'
+        )
+        .last();
       if ((await fileInput.count()) > 0) {
         await fileInput.setInputFiles(mediaPath);
         mediaAttached = true;
-        await page.waitForTimeout(2500);
       }
+    }
+
+    // Wait for Reddit to finish uploading and render preview/remove button
+    if (mediaAttached) {
+      await page
+        .locator(
+          'r-post-media-input img, r-post-media-input video, button[aria-label*="Remove" i], button[aria-label*="Delete" i]'
+        )
+        .first()
+        .waitFor({ state: "visible", timeout: 10000 })
+        .catch(async () => {
+          await page.waitForTimeout(4000);
+        });
+      await page.waitForTimeout(1000);
     }
   }
 
