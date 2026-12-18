@@ -4,7 +4,11 @@ import { NextRequest, NextResponse } from "next/server";
 import { getRuntimeEnv } from "@/lib/env";
 import { callGeminiJson } from "@/lib/gemini";
 import { resolveMediaFilePath } from "@/lib/paths";
-import { getAllPlatformConnectionStatuses } from "@/lib/shared-browser";
+import {
+  getAllPlatformConnectionStatuses,
+  getSharedBrowserContext,
+  syncSessionsFromContext
+} from "@/lib/shared-browser";
 import {
   publishFacebookBrowser,
   publishInstagramBrowser,
@@ -280,7 +284,9 @@ async function processSingleItem(
   });
 
   const copy = await humanizeForPlatforms(item, app?.studio || "Sparkling Apps");
-  const sessions = await getAllPlatformConnectionStatuses();
+  // Ensure live cookies in the shared browser profile are checked (even if browser was closed earlier)
+  await getSharedBrowserContext().catch(() => null);
+  const sessions = await syncSessionsFromContext().catch(() => getAllPlatformConnectionStatuses());
   const results: Record<string, string> = {};
   const errors: Record<string, string> = {};
   let anyAutoPosted = false;

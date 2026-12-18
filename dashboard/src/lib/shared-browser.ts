@@ -72,35 +72,62 @@ declare global {
 }
 
 async function checkRedditCookiesAuthenticated(
+  context: BrowserContext,
   cookies: Array<{ name: string; value: string; domain: string }>
 ): Promise<boolean> {
   const redditSession = cookies.find((c) => c.name === "reddit_session" && Boolean(c.value?.trim()));
   if (redditSession) return true;
 
   const tokenCookie = cookies.find((c) => c.name === "token_v2" && Boolean(c.value?.trim()));
-  if (!tokenCookie) return false;
-
-  // Verify token_v2 belongs to an authenticated Reddit user (not an anonymous guest token)
-  try {
-    const cookieHeader = cookies
-      .filter((c) => c.domain.toLowerCase().includes("reddit.com"))
-      .map((c) => `${c.name}=${c.value}`)
-      .join("; ");
-    const res = await fetch("https://www.reddit.com/api/me.json", {
-      headers: {
-        Cookie: cookieHeader,
-        "User-Agent":
-          "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36"
-      },
-      cache: "no-store"
-    });
-    if (res.ok) {
-      const json = (await res.json()) as { data?: { name?: string } };
-      return Boolean(json?.data?.name);
+  if (tokenCookie) {
+    try {
+      const parts = tokenCookie.value.split(".");
+      if (parts.length >= 2) {
+        const payload = JSON.parse(
+          Buffer.from(parts[1], "base64url").toString("utf-8")
+        ) as { sub?: string; loggedIn?: boolean; user_id?: string };
+        if (
+          payload.loggedIn === true ||
+          Boolean(payload.user_id) ||
+          (typeof payload.sub === "string" && payload.sub.startsWith("t2_") && payload.loggedIn !== false)
+        ) {
+          return true;
+        }
+      }
+    } catch {
+      // ignore malformed JWT
     }
-  } catch {
-    // fallback if network request fails
   }
+
+  // Fallback: check any open Reddit tab directly in-browser (avoids Node fetch 403)
+  for (const page of context.pages()) {
+    try {
+      if (!page.url().includes("reddit.com")) continue;
+      const loggedInDom = await page
+        .locator('#expand-user-drawer-button, [data-testid="user-drawer-button"], #USER_DROPDOWN_ID')
+        .first()
+        .isVisible()
+        .catch(() => false);
+      if (loggedInDom) return true;
+
+      const meName = await page
+        .evaluate(async () => {
+          try {
+            const r = await fetch("/api/me.json", { credentials: "include" });
+            if (!r.ok) return null;
+            const j = await r.json();
+            return j?.data?.name || null;
+          } catch {
+            return null;
+          }
+        })
+        .catch(() => null);
+      if (meName) return true;
+    } catch {
+      // ignore
+    }
+  }
+
   return false;
 }
 
@@ -122,7 +149,7 @@ export async function verifyPlatformCookiesInContext(
       return cookies.some((c) => c.name === "sessionid" && Boolean(c.value?.trim()));
     }
     if (platform === "reddit") {
-      return await checkRedditCookiesAuthenticated(cookies);
+      return await checkRedditCookiesAuthenticated(context, cookies);
     }
   } catch {
     // context closed or unavailable
@@ -229,7 +256,7 @@ function ensureSessionWatcher(context: BrowserContext) {
       return;
     }
     void syncSessionsFromContext();
-  }, 2500);
+  }, 1500);
 }
 
 async function maximizeAndFocusBrowserWindow(context: BrowserContext, page: Page): Promise<void> {
@@ -335,6 +362,9 @@ export async function openPlatformTab(
 
   if (watchPlatform) {
     page.on("load", () => {
+      void syncSessionsFromContext();
+    });
+    page.on("framenavigated", () => {
       void syncSessionsFromContext();
     });
     page.on("close", () => {

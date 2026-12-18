@@ -661,14 +661,47 @@ export async function publishRedditBrowser(opts: {
       .last();
     await postBtn.waitFor({ state: "visible", timeout: 8000 });
 
-    const isDisabled = await postBtn.isDisabled().catch(() => false);
+    let isDisabled = await postBtn.isDisabled().catch(() => false);
+    if (isDisabled) {
+      // Many subreddits (e.g. r/playmygame) require selecting a Flair before Post is enabled
+      const flairBtn = page
+        .locator(
+          'button:has-text("Add flair"), button:has-text("Add flair and tags"), #post-flair-modal-button, button[aria-label*="flair" i]'
+        )
+        .first();
+      if ((await flairBtn.count()) > 0 && (await flairBtn.isVisible().catch(() => false))) {
+        await flairBtn.click().catch(() => {});
+        await page.waitForTimeout(800);
+
+        const flairOption = page
+          .locator(
+            '[role="dialog"] [role="radio"], [role="dialog"] input[type="radio"], faceplate-radio-input, [role="dialog"] label:has(input[type="radio"])'
+          )
+          .first();
+        if ((await flairOption.count()) > 0) {
+          await flairOption.click({ force: true }).catch(() => {});
+          await page.waitForTimeout(400);
+          const applyBtn = page
+            .locator(
+              '[role="dialog"] button:has-text("Apply"), [role="dialog"] button:has-text("Save"), button:text-is("Apply"), button:text-is("Save")'
+            )
+            .last();
+          if ((await applyBtn.count()) > 0 && (await applyBtn.isVisible().catch(() => false))) {
+            await applyBtn.click().catch(() => {});
+            await page.waitForTimeout(800);
+          }
+        }
+      }
+      isDisabled = await postBtn.isDisabled().catch(() => false);
+    }
+
     if (isDisabled) {
       return {
         ok: false,
         status: "manual_assist",
         mediaAttached,
         message:
-          "Reddit draft filled, but this subreddit may require selecting Flair or solving a check before Post is enabled."
+          "Reddit draft filled, but this subreddit requires selecting a Flair or completing a check before Post is enabled."
       };
     }
 
