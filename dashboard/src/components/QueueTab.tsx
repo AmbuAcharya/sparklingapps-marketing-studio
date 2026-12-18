@@ -52,7 +52,13 @@ interface QueueTabProps {
   }) => Promise<boolean>;
   onUploadFile: (file: File) => Promise<MediaAsset | null>;
   onUpdateStatus: (queueId: string, status: QueueItem["status"]) => void;
-  onSaveEdit: (queueId: string, title_or_hook: string, body: string) => Promise<void>;
+  onSaveEdit: (
+    queueId: string,
+    title_or_hook: string,
+    body: string,
+    media_url?: string,
+    media_type?: "image" | "video" | "none"
+  ) => Promise<void>;
   onDeleteItem: (queueId: string) => void;
   onTogglePlatform: (item: QueueItem, platform: string) => void;
   onPublish: (item: QueueItem) => void;
@@ -101,6 +107,8 @@ export function QueueTab({
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editHook, setEditHook] = useState("");
   const [editBody, setEditBody] = useState("");
+  const [editMediaUrl, setEditMediaUrl] = useState("");
+  const [editMediaType, setEditMediaType] = useState<"image" | "video" | "none">("none");
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [selectedGroupByItem, setSelectedGroupByItem] = useState<Record<string, string>>({});
 
@@ -448,11 +456,13 @@ export function QueueTab({
                         setEditingId(isEditing ? null : item.queue_id);
                         setEditHook(item.title_or_hook);
                         setEditBody(item.body);
+                        setEditMediaUrl(item.media_url || "");
+                        setEditMediaType(item.media_type || (item.media_url ? "image" : "none"));
                       }}
                       className="px-2.5 py-1.5 rounded-lg bg-slate-950 hover:bg-slate-800 border border-slate-700 text-xs text-slate-300 flex items-center gap-1"
                     >
                       <Pencil className="h-3.5 w-3.5" />
-                      {isEditing ? "Cancel" : "Edit Text"}
+                      {isEditing ? "Cancel" : "Edit"}
                     </button>
                     <button
                       onClick={() => handleCopy(item)}
@@ -485,24 +495,115 @@ export function QueueTab({
                 <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 items-start">
                   <div className={item.media_url ? "lg:col-span-2 space-y-3" : "lg:col-span-3 space-y-3"}>
                     {isEditing ? (
-                      <div className="space-y-2.5">
+                      <div className="space-y-3">
                         <input
                           value={editHook}
                           onChange={(e) => setEditHook(e.target.value)}
+                          placeholder="Post headline..."
                           className="w-full rounded-lg bg-slate-950 border border-cyan-500/40 px-3 py-2 text-sm text-white"
                         />
                         <textarea
                           rows={5}
                           value={editBody}
                           onChange={(e) => setEditBody(e.target.value)}
+                          placeholder="Post caption..."
                           className="w-full rounded-lg bg-slate-950 border border-cyan-500/40 px-3 py-2 text-sm text-white"
                         />
+
+                        {/* Replace / Choose / Upload Post Media */}
+                        <div className="rounded-lg bg-slate-950/80 border border-slate-800 p-3 space-y-2.5">
+                          <div className="text-[11px] font-medium text-slate-300">
+                            Replace or Attach Media
+                          </div>
+                          <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5 items-center">
+                            <select
+                              value={editMediaUrl}
+                              onChange={(e) => {
+                                const val = e.target.value;
+                                setEditMediaUrl(val);
+                                const found = mediaAssets.find((m) => m.url === val);
+                                setEditMediaType(
+                                  val ? found?.type || (/\.(mp4|mov|webm)/i.test(val) ? "video" : "image") : "none"
+                                );
+                              }}
+                              className="w-full rounded-lg bg-slate-900 border border-slate-700 px-3 py-1.5 text-xs text-white"
+                            >
+                              <option value="">No media (text only)</option>
+                              {editMediaUrl && !mediaAssets.some((m) => m.url === editMediaUrl) && (
+                                <option value={editMediaUrl}>Current attached media</option>
+                              )}
+                              {mediaAssets.map((m) => (
+                                <option key={m.url} value={m.url}>
+                                  [{m.type.toUpperCase()}] {m.name}
+                                </option>
+                              ))}
+                            </select>
+
+                            <div className="flex items-center gap-2">
+                              <label className="flex-1 flex items-center justify-center gap-1.5 rounded-lg border border-dashed border-slate-600 bg-slate-900 px-3 py-1.5 text-xs text-slate-200 hover:border-cyan-400 cursor-pointer">
+                                <Upload className="h-3.5 w-3.5 text-cyan-400" />
+                                <span>{busy === "upload" ? "Uploading..." : "Upload Replacement"}</span>
+                                <input
+                                  type="file"
+                                  accept="image/*,video/mp4"
+                                  onChange={async (e) => {
+                                    const file = e.target.files?.[0];
+                                    if (!file) return;
+                                    const asset = await onUploadFile(file);
+                                    if (asset) {
+                                      setEditMediaUrl(asset.url);
+                                      setEditMediaType(asset.type);
+                                    }
+                                    e.target.value = "";
+                                  }}
+                                  className="hidden"
+                                />
+                              </label>
+                              {editMediaUrl && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setEditMediaUrl("");
+                                    setEditMediaType("none");
+                                  }}
+                                  className="px-2.5 py-1.5 rounded-lg bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/30 text-xs text-rose-300"
+                                >
+                                  Remove
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                          {editMediaUrl && (
+                            <div className="pt-1">
+                              {editMediaType === "video" ? (
+                                <video
+                                  src={editMediaUrl}
+                                  controls
+                                  className="max-h-36 rounded border border-slate-800 bg-black"
+                                />
+                              ) : (
+                                <img
+                                  src={editMediaUrl}
+                                  alt="Selected media preview"
+                                  className="max-h-36 rounded border border-slate-800 bg-black object-contain"
+                                />
+                              )}
+                            </div>
+                          )}
+                        </div>
+
                         <button
                           onClick={async () => {
-                            await onSaveEdit(item.queue_id, editHook, editBody);
+                            await onSaveEdit(
+                              item.queue_id,
+                              editHook,
+                              editBody,
+                              editMediaUrl,
+                              editMediaType
+                            );
                             setEditingId(null);
                           }}
-                          className="px-3.5 py-1.5 rounded-lg bg-cyan-500 text-slate-950 text-xs font-bold"
+                          className="px-4 py-1.5 rounded-lg bg-cyan-500 hover:bg-cyan-400 text-slate-950 text-xs font-bold"
                         >
                           Save Changes
                         </button>

@@ -121,7 +121,11 @@ export function ClipsTab({
       const list: StoreAsset[] = res.assets || [];
       setStoreAssets(list);
       setSelectedRefs(list.slice(0, 6).map((a) => a.localUrl));
-      setLocalStatus(`Fetched ${list.length} official store assets for ${activeApp.name}.`);
+      const warnText =
+        Array.isArray(res.errors) && res.errors.length > 0
+          ? ` (Note: ${res.errors.join("; ")})`
+          : "";
+      setLocalStatus(`Fetched ${list.length} official store assets for ${activeApp.name}.${warnText}`);
     } else {
       setLocalStatus(`Store fetch failed: ${res.error || res.errors?.join(", ") || "No assets found"}`);
     }

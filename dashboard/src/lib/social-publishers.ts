@@ -619,16 +619,38 @@ export async function publishRedditBrowser(opts: {
   await titleInput.click();
   await titleInput.fill(titleText);
 
-  const bodyInput = page
-    .locator(
-      'shreddit-composer [role="textbox"][contenteditable="true"], div[slot="rte"][contenteditable="true"], [role="textbox"][contenteditable="true"], textarea[name="body"], textarea[name="text"]'
-    )
-    .first();
-  if ((await bodyInput.count()) > 0 && (await bodyInput.isVisible().catch(() => false))) {
-    await bodyInput.click();
-    await bodyInput.fill(postBody).catch(async () => {
+  // Reddit's modern shreddit-composer uses Lexical contenteditable where .fill() is ignored by React state.
+  // Click/focus and insertText via keyboard so Lexical commits the body content before submitting.
+  const bodySelectors = [
+    'shreddit-composer div[slot="rte"][contenteditable="true"]',
+    'shreddit-composer [data-lexical-editor="true"]',
+    'shreddit-composer [role="textbox"][contenteditable="true"]',
+    'div[slot="rte"][contenteditable="true"]',
+    '[data-lexical-editor="true"]',
+    '[role="textbox"][contenteditable="true"]',
+    'textarea[name="body"]',
+    'textarea[name="text"]'
+  ];
+
+  for (const sel of bodySelectors) {
+    const candidateBody = page.locator(sel).first();
+    if ((await candidateBody.count()) > 0 && (await candidateBody.isVisible().catch(() => false))) {
+      await candidateBody.scrollIntoViewIfNeeded().catch(() => {});
+      await candidateBody.click();
+      await page.waitForTimeout(250);
+      await page.keyboard.press("ControlOrMeta+A").catch(() => {});
+      await page.keyboard.press("Backspace").catch(() => {});
       await page.keyboard.insertText(postBody);
-    });
+      await page.waitForTimeout(400);
+
+      const entered = ((await candidateBody.innerText().catch(() => "")) || (await candidateBody.inputValue().catch(() => "")) || "").trim();
+      if (!entered) {
+        await candidateBody.click();
+        await page.keyboard.type(postBody, { delay: 4 });
+        await page.waitForTimeout(300);
+      }
+      break;
+    }
   }
 
   if (autoSubmit) {

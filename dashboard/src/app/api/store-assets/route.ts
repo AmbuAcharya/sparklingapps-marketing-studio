@@ -68,7 +68,9 @@ function extractPlayStoreImages(html: string): { iconUrl: string | null; screens
 
   for (const tag of imgTags) {
     const srcMatch =
-      tag.match(/\bsrcset="([^"]+)"/i) || tag.match(/\bsrc="([^"]+)"/i);
+      tag.match(/\bsrcset="([^"]+)"/i) ||
+      tag.match(/\bdata-src="([^"]+)"/i) ||
+      tag.match(/\bsrc="([^"]+)"/i);
     if (!srcMatch) continue;
     const rawCandidate = srcMatch[1].split(",")[0].trim().split(" ")[0].trim();
     if (!rawCandidate.includes("play-lh.googleusercontent.com")) continue;
@@ -97,7 +99,9 @@ function extractPlayStoreImages(html: string): { iconUrl: string | null; screens
 
   // Fallback to og:image for icon if alt="Icon image" wasn't found
   if (!iconUrl) {
-    const ogMatch = html.match(/property="og:image"\s+content="([^"]+)"/i);
+    const ogMatch =
+      html.match(/property="og:image"[^>]*content="([^"]+)"/i) ||
+      html.match(/content="([^"]+)"[^>]*property="og:image"/i);
     if (ogMatch?.[1]?.includes("play-lh.googleusercontent.com")) {
       const base = stripGoogleImageParams(ogMatch[1]);
       iconUrl = `${base}=s512`;
@@ -240,14 +244,22 @@ export async function POST(req: NextRequest) {
       };
 
       let playRes = await fetch(targetPlayUrl, { headers, cache: "no-store" });
-      if (playRes.ok) {
-        let html = await playRes.text();
+      let html = playRes.ok ? await playRes.text() : "";
 
-        // If a Google Play developer page URL was entered instead of an app details URL, resolve matching app link
-        if (targetPlayUrl.includes("/store/apps/developer") || targetPlayUrl.includes("/store/apps/dev?")) {
+      // If a Play Store developer URL or 404 was encountered, search Google Play by app name to find the details page
+      if (
+        !playRes.ok ||
+        targetPlayUrl.includes("/store/apps/developer") ||
+        targetPlayUrl.includes("/store/apps/dev?")
+      ) {
+        const searchQuery = encodeURIComponent(`${app?.name || appId} ${app?.studio || ""}`.trim());
+        const searchUrl = `https://play.google.com/store/search?q=${searchQuery}&c=apps&hl=en&gl=us`;
+        const searchRes = await fetch(searchUrl, { headers, cache: "no-store" });
+        if (searchRes.ok) {
+          const searchHtml = await searchRes.text();
           const detailLinks = Array.from(
-            html.matchAll(/href="(\/store\/apps\/details\?id=[^"]+)"/gi)
-          ).map((m) => `https://play.google.com${m[1].replace(/&amp;/g, "&")}`);
+            searchHtml.matchAll(/\/store\/apps\/details\?id=[a-zA-Z0-9._-]+/g)
+          ).map((m) => `https://play.google.com${m[0]}`);
           const appSlug = (app?.name || appId).toLowerCase().replace(/[^a-z0-9]/g, "");
           const preferred =
             detailLinks.find((l) => l.toLowerCase().replace(/[^a-z0-9]/g, "").includes(appSlug)) ||
@@ -255,14 +267,12 @@ export async function POST(req: NextRequest) {
           if (preferred) {
             targetPlayUrl = normalizePlayStoreUrl(preferred);
             playRes = await fetch(targetPlayUrl, { headers, cache: "no-store" });
-            if (playRes.ok) {
-              html = await playRes.text();
-            }
-          } else {
-            errors.push("Play Store link is a developer page and no specific app details page matched. Paste the direct /store/apps/details?id=... link.");
+            html = playRes.ok ? await playRes.text() : "";
           }
         }
+      }
 
+      if (playRes.ok && html) {
         const { iconUrl, screenshotUrls } = extractPlayStoreImages(html);
 
         if (iconUrl && (await downloadToLocal(iconUrl, path.join(dir, "play-icon.png")))) {

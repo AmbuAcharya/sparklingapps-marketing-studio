@@ -253,12 +253,24 @@ export default function DashboardPage() {
     await refreshAll();
   }
 
-  async function handleSaveEdit(queueId: string, title_or_hook: string, body: string) {
+  async function handleSaveEdit(
+    queueId: string,
+    title_or_hook: string,
+    body: string,
+    media_url?: string,
+    media_type?: "image" | "video" | "none"
+  ) {
     setBusy(queueId);
     await fetch("/api/queue", {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ queue_id: queueId, title_or_hook, body })
+      body: JSON.stringify({
+        queue_id: queueId,
+        title_or_hook,
+        body,
+        ...(media_url !== undefined ? { media_url } : {}),
+        ...(media_type !== undefined ? { media_type } : {})
+      })
     });
     setBusy(null);
     await refreshAll();
