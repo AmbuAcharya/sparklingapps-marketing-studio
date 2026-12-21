@@ -659,6 +659,8 @@ export async function publishRedditBrowser(opts: {
   // Reddit's modern shreddit-composer uses Lexical contenteditable where .fill() is ignored by React state.
   // Click/focus and insertText via keyboard so Lexical commits the body content before submitting.
   const bodySelectors = [
+    'shreddit-composer[name="body"] div[slot="rte"][contenteditable="true"]',
+    'shreddit-composer[name="body"] [contenteditable="true"]',
     'shreddit-composer div[slot="rte"][contenteditable="true"]',
     'shreddit-composer [data-lexical-editor="true"]',
     'shreddit-composer [role="textbox"][contenteditable="true"]',
@@ -669,24 +671,115 @@ export async function publishRedditBrowser(opts: {
     'textarea[name="text"]'
   ];
 
+  let bodyEntered = false;
   for (const sel of bodySelectors) {
     const candidateBody = page.locator(sel).first();
     if ((await candidateBody.count()) > 0 && (await candidateBody.isVisible().catch(() => false))) {
       await candidateBody.scrollIntoViewIfNeeded().catch(() => {});
       await candidateBody.click();
       await page.waitForTimeout(250);
+      // Clear any subreddit-inserted template (e.g. r/playmygame "Use this template:...")
       await page.keyboard.press("ControlOrMeta+A").catch(() => {});
       await page.keyboard.press("Backspace").catch(() => {});
+      await page.waitForTimeout(150);
       await page.keyboard.insertText(postBody);
-      await page.waitForTimeout(400);
+      await page.waitForTimeout(450);
 
-      const entered = ((await candidateBody.innerText().catch(() => "")) || (await candidateBody.inputValue().catch(() => "")) || "").trim();
-      if (!entered) {
+      let entered = (
+        (await candidateBody.innerText().catch(() => "")) ||
+        (await candidateBody.inputValue().catch(() => "")) ||
+        ""
+      ).trim();
+      if (!entered || entered.startsWith("Use this template:")) {
         await candidateBody.click();
-        await page.keyboard.type(postBody, { delay: 4 });
-        await page.waitForTimeout(300);
+        await page.keyboard.press("ControlOrMeta+A").catch(() => {});
+        await page.keyboard.press("Backspace").catch(() => {});
+        await page.keyboard.type(postBody, { delay: 3 });
+        await page.waitForTimeout(400);
+        entered = (
+          (await candidateBody.innerText().catch(() => "")) ||
+          (await candidateBody.inputValue().catch(() => "")) ||
+          ""
+        ).trim();
       }
+      bodyEntered = entered.length > 0 && !entered.startsWith("Use this template:");
       break;
+    }
+  }
+
+  // Always select required Post Flair BEFORE checking submit button
+  let flairApplied = false;
+  const flairBtn = page
+    .locator(
+      '#reddit-post-flair-button, button:has-text("Add flair and tags"), button:has-text("Add flair"), button[aria-label*="flair" i]'
+    )
+    .first();
+  if ((await flairBtn.count()) > 0 && (await flairBtn.isVisible().catch(() => false))) {
+    const initialFlairText = ((await flairBtn.innerText().catch(() => "")) || "").toLowerCase();
+    if (initialFlairText.includes("add flair")) {
+      await flairBtn.scrollIntoViewIfNeeded().catch(() => {});
+      await flairBtn.click().catch(() => {});
+      await page.waitForTimeout(1000);
+
+      const selectedFlair = await page.evaluate(() => {
+        const pickFlair = (): string | false => {
+          const radios: HTMLElement[] = [];
+          const walk = (root: Document | ShadowRoot) => {
+            for (const el of Array.from(root.querySelectorAll('faceplate-radio-input[name="flairId"]'))) {
+              radios.push(el as HTMLElement);
+            }
+            for (const el of Array.from(root.querySelectorAll("*"))) {
+              if (el.shadowRoot) walk(el.shadowRoot);
+            }
+          };
+          walk(document);
+          if (radios.length === 0) return false;
+
+          const chosen =
+            radios.find((r) => /mobile/i.test(r.textContent || "")) ||
+            radios.find((r) => /general/i.test(r.textContent || "")) ||
+            radios[0];
+
+          const innerInput = (
+            chosen.shadowRoot?.querySelector('input[type="radio"]') ||
+            chosen.querySelector('input[type="radio"]')
+          ) as HTMLInputElement | null;
+          const innerLabel = (
+            chosen.shadowRoot?.querySelector("label") || chosen.querySelector("label")
+          ) as HTMLElement | null;
+
+          if (innerLabel) innerLabel.click();
+          else if (innerInput) innerInput.click();
+          else chosen.click();
+
+          if (innerInput) {
+            innerInput.checked = true;
+            innerInput.dispatchEvent(new Event("input", { bubbles: true, composed: true }));
+            innerInput.dispatchEvent(new Event("change", { bubbles: true, composed: true }));
+          }
+          chosen.setAttribute("checked", "");
+          chosen.setAttribute("aria-checked", "true");
+          chosen.dispatchEvent(new Event("input", { bubbles: true, composed: true }));
+          chosen.dispatchEvent(new Event("change", { bubbles: true, composed: true }));
+          return (chosen.textContent || "").trim();
+        };
+        return pickFlair();
+      });
+
+      if (selectedFlair) {
+        await page.waitForTimeout(600);
+        const applyBtn = page
+          .locator(
+            '#post-flair-modal-apply-button, button:text-is("Add"), [role="dialog"] button:has-text("Apply"), [role="dialog"] button:has-text("Save")'
+          )
+          .first();
+        if ((await applyBtn.count()) > 0 && (await applyBtn.isVisible().catch(() => false))) {
+          await applyBtn.click({ force: true }).catch(() => {});
+          await page.waitForTimeout(1000);
+        }
+        const afterFlairText = ((await flairBtn.innerText().catch(() => "")) || "").toLowerCase();
+        flairApplied = !afterFlairText.includes("add flair");
+      }
     }
   }
 
@@ -698,61 +791,18 @@ export async function publishRedditBrowser(opts: {
       .first();
     await postBtn.waitFor({ state: "visible", timeout: 8000 });
 
-    let isDisabled = await postBtn.isDisabled().catch(() => false);
+    const isDisabled = await postBtn.isDisabled().catch(() => false);
     if (isDisabled) {
-      // Many subreddits (e.g. r/playmygame) require selecting a Post Flair before Post is enabled
-      const flairBtn = page
-        .locator(
-          '#reddit-post-flair-button, button:has-text("Add flair and tags"), button:has-text("Add flair"), button[aria-label*="flair" i]'
-        )
-        .first();
-      if ((await flairBtn.count()) > 0 && (await flairBtn.isVisible().catch(() => false))) {
-        await flairBtn.click().catch(() => {});
-        await page.waitForTimeout(1000);
-
-        // Prefer [Mobile] or General post flair; strictly target name="flairId" (NOT user flair flairTemplateId)
-        const mobileFlair = page
-          .locator('faceplate-radio-input[name="flairId"]:has-text("Mobile")')
-          .first();
-        const generalFlair = page
-          .locator('faceplate-radio-input[name="flairId"]:has-text("General")')
-          .first();
-        const anyFlair = page
-          .locator('faceplate-radio-input[name="flairId"], #post-flair-radio-input-0')
-          .first();
-
-        const targetFlair =
-          (await mobileFlair.count()) > 0
-            ? mobileFlair
-            : (await generalFlair.count()) > 0
-            ? generalFlair
-            : anyFlair;
-
-        if ((await targetFlair.count()) > 0) {
-          await targetFlair.click({ force: true }).catch(() => {});
-          await page.waitForTimeout(500);
-
-          const applyBtn = page
-            .locator(
-              '#post-flair-modal-apply-button, button:text-is("Add"), [role="dialog"] button:has-text("Apply"), [role="dialog"] button:has-text("Save")'
-            )
-            .first();
-          if ((await applyBtn.count()) > 0 && (await applyBtn.isVisible().catch(() => false))) {
-            await applyBtn.click().catch(() => {});
-            await page.waitForTimeout(1000);
-          }
-        }
-      }
-      isDisabled = await postBtn.isDisabled().catch(() => false);
-    }
-
-    if (isDisabled) {
+      const reasons: string[] = [];
+      if (!bodyEntered) reasons.push("body text not accepted");
+      const flairBtnNow = ((await flairBtn.innerText().catch(() => "")) || "").toLowerCase();
+      if (flairBtnNow.includes("add flair") && !flairApplied) reasons.push("flair not applied");
+      const diag = reasons.length > 0 ? ` (${reasons.join(", ")})` : "";
       return {
         ok: false,
         status: "manual_assist",
         mediaAttached,
-        message:
-          "Reddit draft filled, but this subreddit requires selecting a Flair or completing a check before Post is enabled."
+        message: `Reddit draft filled, but Post is still disabled${diag}. Complete the highlighted field in the open browser window and click Post.`
       };
     }
 
