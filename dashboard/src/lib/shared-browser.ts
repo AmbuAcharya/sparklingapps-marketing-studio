@@ -1,7 +1,12 @@
+import { execFile } from "node:child_process";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
+import { promisify } from "node:util";
 import { BrowserContext, chromium, Page } from "playwright";
 import { getRuntimeRoot } from "@/lib/paths";
+
+const execFileAsync = promisify(execFile);
 
 export type SocialPlatform = "facebook" | "linkedin" | "instagram" | "reddit";
 
@@ -89,6 +94,7 @@ async function checkRedditCookiesAuthenticated(
         if (
           payload.loggedIn === true ||
           Boolean(payload.user_id) ||
+          payload.sub === "user" ||
           (typeof payload.sub === "string" && payload.sub.startsWith("t2_") && payload.loggedIn !== false)
         ) {
           return true;
@@ -189,11 +195,71 @@ export async function syncSessionsFromContext(): Promise<Record<SocialPlatform, 
   return state.connected;
 }
 
+async function readPersistedCookiesFromDisk(): Promise<Record<SocialPlatform, boolean> | null> {
+  const cookiesNew = path.join(SHARED_PROFILE_DIR, "Default", "Network", "Cookies");
+  const cookiesOld = path.join(SHARED_PROFILE_DIR, "Default", "Cookies");
+  const dbPath = fs.existsSync(cookiesNew) ? cookiesNew : fs.existsSync(cookiesOld) ? cookiesOld : null;
+  if (!dbPath) return null;
+
+  const tmpPath = path.join(os.tmpdir(), `sparkling-cookies-${Date.now()}-${Math.random().toString(36).slice(2, 6)}.db`);
+  try {
+    fs.copyFileSync(dbPath, tmpPath);
+    const pyScript = [
+      "import json, sqlite3, sys",
+      "con = sqlite3.connect(sys.argv[1])",
+      "rows = con.execute(\"SELECT host_key, name, expires_utc FROM cookies WHERE name IN ('c_user','xs','li_at','sessionid','reddit_session')\").fetchall()",
+      "con.close()",
+      "print(json.dumps(rows))"
+    ].join("; ");
+    const pyCmd = process.platform === "win32" ? "python" : "python3";
+    const { stdout } = await execFileAsync(pyCmd, ["-c", pyScript, tmpPath], { timeout: 4000 });
+    const rows = JSON.parse(stdout.trim() || "[]") as Array<[string, string, number]>;
+    const has = (dom: string, name: string) =>
+      rows.some(([h, n]) => h.toLowerCase().includes(dom) && n === name);
+
+    return {
+      facebook: has("facebook.com", "c_user") && has("facebook.com", "xs"),
+      linkedin: has("linkedin.com", "li_at"),
+      instagram: has("instagram.com", "sessionid"),
+      reddit: has("reddit.com", "reddit_session")
+    };
+  } catch {
+    return null;
+  } finally {
+    try {
+      if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath);
+    } catch {
+      // ignore cleanup error
+    }
+  }
+}
+
 export async function getAllPlatformConnectionStatuses(): Promise<Record<SocialPlatform, boolean>> {
   if (globalThis.__sharedSocialContext) {
     return await syncSessionsFromContext();
   }
-  return readSessionsState().connected;
+
+  const state = readSessionsState();
+  const fromDisk = await readPersistedCookiesFromDisk();
+  if (!fromDisk) {
+    return state.connected;
+  }
+
+  let changed = false;
+  for (const p of ["facebook", "linkedin", "instagram", "reddit"] as SocialPlatform[]) {
+    if (state.pendingClear.includes(p)) continue;
+    if (fromDisk[p] && !state.connected[p]) {
+      state.connected[p] = true;
+      changed = true;
+    } else if (!fromDisk[p] && state.connected[p]) {
+      state.connected[p] = false;
+      changed = true;
+    }
+  }
+  if (changed) {
+    writeSessionsState(state);
+  }
+  return state.connected;
 }
 
 export function isPlatformSessionConnected(platform: SocialPlatform): boolean {

@@ -603,10 +603,10 @@ export async function publishRedditBrowser(opts: {
       await page.waitForTimeout(1000);
     }
 
-    // Prefer clicking the Upload trigger with filechooser so Reddit's Shadow DOM / dropzone binds the file
+    // Prefer clicking the Upload trigger (#device-upload-button) with filechooser so Reddit's Shadow DOM binds the file
     const uploadBtn = page
       .locator(
-        'r-post-media-input button:has-text("Upload"), button:has-text("Upload"), button[aria-label*="Upload" i], [data-testid="media-upload-button"]'
+        '#device-upload-button, #post-composer_media button:has-text("Upload"), r-post-media-input button:has-text("Upload"), button:has-text("Upload files"), button[aria-label*="Upload" i]'
       )
       .first();
     if ((await uploadBtn.count()) > 0 && (await uploadBtn.isVisible().catch(() => false))) {
@@ -619,11 +619,11 @@ export async function publishRedditBrowser(opts: {
       }
     }
 
-    // Fallback: setInputFiles directly on the media dropzone file input (avoid .first() which can hit hidden inputs)
+    // Fallback: setInputFiles directly on the media dropzone file input (#post-composer_media)
     if (!mediaAttached) {
       const fileInput = page
         .locator(
-          'r-post-media-input input[type="file"], input[type="file"][accept*="image"], input[type="file"]'
+          '#post-composer_media input[type="file"], r-post-media-input input[type="file"], input[type="file"][accept*="image"], input[type="file"]'
         )
         .last();
       if ((await fileInput.count()) > 0) {
@@ -693,39 +693,53 @@ export async function publishRedditBrowser(opts: {
   if (autoSubmit) {
     const postBtn = page
       .locator(
-        'r-post-form-submit-button button, button#submit-post-button, button[type="submit"]:has-text("Post"), button:text-is("Post")'
+        '#inner-post-submit-button, r-post-form-submit-button#submit-post-button button, button#submit-post-button, button[type="submit"]:has-text("Post"), button:text-is("Post")'
       )
-      .last();
+      .first();
     await postBtn.waitFor({ state: "visible", timeout: 8000 });
 
     let isDisabled = await postBtn.isDisabled().catch(() => false);
     if (isDisabled) {
-      // Many subreddits (e.g. r/playmygame) require selecting a Flair before Post is enabled
+      // Many subreddits (e.g. r/playmygame) require selecting a Post Flair before Post is enabled
       const flairBtn = page
         .locator(
-          'button:has-text("Add flair"), button:has-text("Add flair and tags"), #post-flair-modal-button, button[aria-label*="flair" i]'
+          '#reddit-post-flair-button, button:has-text("Add flair and tags"), button:has-text("Add flair"), button[aria-label*="flair" i]'
         )
         .first();
       if ((await flairBtn.count()) > 0 && (await flairBtn.isVisible().catch(() => false))) {
         await flairBtn.click().catch(() => {});
-        await page.waitForTimeout(800);
+        await page.waitForTimeout(1000);
 
-        const flairOption = page
-          .locator(
-            '[role="dialog"] [role="radio"], [role="dialog"] input[type="radio"], faceplate-radio-input, [role="dialog"] label:has(input[type="radio"])'
-          )
+        // Prefer [Mobile] or General post flair; strictly target name="flairId" (NOT user flair flairTemplateId)
+        const mobileFlair = page
+          .locator('faceplate-radio-input[name="flairId"]:has-text("Mobile")')
           .first();
-        if ((await flairOption.count()) > 0) {
-          await flairOption.click({ force: true }).catch(() => {});
-          await page.waitForTimeout(400);
+        const generalFlair = page
+          .locator('faceplate-radio-input[name="flairId"]:has-text("General")')
+          .first();
+        const anyFlair = page
+          .locator('faceplate-radio-input[name="flairId"], #post-flair-radio-input-0')
+          .first();
+
+        const targetFlair =
+          (await mobileFlair.count()) > 0
+            ? mobileFlair
+            : (await generalFlair.count()) > 0
+            ? generalFlair
+            : anyFlair;
+
+        if ((await targetFlair.count()) > 0) {
+          await targetFlair.click({ force: true }).catch(() => {});
+          await page.waitForTimeout(500);
+
           const applyBtn = page
             .locator(
-              '[role="dialog"] button:has-text("Apply"), [role="dialog"] button:has-text("Save"), button:text-is("Apply"), button:text-is("Save")'
+              '#post-flair-modal-apply-button, button:text-is("Add"), [role="dialog"] button:has-text("Apply"), [role="dialog"] button:has-text("Save")'
             )
-            .last();
+            .first();
           if ((await applyBtn.count()) > 0 && (await applyBtn.isVisible().catch(() => false))) {
             await applyBtn.click().catch(() => {});
-            await page.waitForTimeout(800);
+            await page.waitForTimeout(1000);
           }
         }
       }
