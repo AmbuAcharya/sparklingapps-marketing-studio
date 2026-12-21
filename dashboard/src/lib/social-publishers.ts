@@ -587,8 +587,78 @@ export async function publishRedditBrowser(opts: {
     };
   }
 
-  const titleText = (title || item.title_or_hook || "App update").slice(0, 290);
-  const postBody = bodyText?.trim() || item.body;
+  const app = db.apps.find((a) => a.id === item.app_id);
+  const titleText = (title || item.title_or_hook || app?.name || "App update").slice(0, 290);
+  const rawBody = (bodyText?.trim() || item.body || "").trim();
+
+  const buildPlayMyGameTemplate = (content: string): string => {
+    const gameTitle = app?.name || item.app_id || titleText;
+    const studio = app?.studio || "Sparkling Apps";
+    const iosLink = app?.links?.ios?.trim() || "";
+    const androidLink = app?.links?.android?.trim() || "";
+    const linkParts: string[] = [];
+    if (androidLink) linkParts.push(`Android: ${androidLink}`);
+    if (iosLink) linkParts.push(`iOS: ${iosLink}`);
+    const urlMatches = content.match(/https?:\/\/[^\s)]+/g) || [];
+    const playableLink =
+      linkParts.length > 0 ? linkParts.join(" | ") : urlMatches[0] || "See store links in profile";
+
+    const platform =
+      iosLink && androidLink
+        ? "iOS & Android (Mobile)"
+        : iosLink
+        ? "iOS (Mobile)"
+        : androidLink
+        ? "Android (Mobile)"
+        : "Mobile";
+
+    const cleanedContent = content
+      .replace(/#[a-zA-Z0-9_]+/g, "")
+      .replace(/\n{3,}/g, "\n\n")
+      .trim();
+
+    let description = cleanedContent;
+    const wordCount = description.split(/\s+/).filter(Boolean).length;
+    if (wordCount < 100 && app) {
+      const points = (app.selling_points || []).filter(Boolean);
+      const extraDetails = [
+        `${gameTitle} is a ${app.genre || "mobile game"} created by ${studio} for players looking for a focused, rewarding mobile experience.`,
+        points.length > 0
+          ? `Key features include: ${points.join(". ")}.`
+          : "",
+        `We designed ${gameTitle} to feel snappy, accessible, and genuinely fun to pick up whether you have a few minutes or a longer session.`,
+        `We'd love to hear your honest feedback on gameplay feel, pacing, controls, visuals, and anything you'd like to see improved or added in future updates.`
+      ]
+        .filter(Boolean)
+        .join(" ");
+      description = `${description}\n\n${extraDetails}`.trim();
+    }
+
+    return [
+      `Game Title: ${gameTitle}`,
+      "",
+      `Playable Link: ${playableLink}`,
+      "",
+      `Platform: ${platform}`,
+      "",
+      `Description: ${description}`,
+      "",
+      `Free to Play Status:`,
+      "",
+      `[X] Free to play`,
+      "",
+      `[ ] Demo/Key available`,
+      "",
+      `[ ] Paid (Allowed only on Tuesdays with [TT] in the title)`,
+      "",
+      `Involvement: I am one of the developers at ${studio} working on ${gameTitle}.`
+    ].join("\n");
+  };
+
+  const postBody =
+    subPath.toLowerCase() === "r/playmygame"
+      ? buildPlayMyGameTemplate(rawBody)
+      : rawBody;
 
   // Attach image/video on modern Reddit (Images & Video tab -> filechooser or dropzone input)
   let mediaAttached = false;
