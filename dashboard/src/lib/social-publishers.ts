@@ -126,11 +126,28 @@ export async function publishFacebookBrowser(opts: {
       .locator('[aria-label="Post"][role="button"], div[role="button"]:text-is("Post"), button:text-is("Post")')
       .last();
     await postBtn.waitFor({ state: "visible", timeout: 10000 });
-    await postBtn.click();
+    for (let w = 0; w < 10; w++) {
+      const ariaDisabled = await postBtn.getAttribute("aria-disabled").catch(() => null);
+      if (ariaDisabled !== "true") break;
+      await page.waitForTimeout(500);
+    }
+    // Use force click because Facebook sometimes overlays a transparent div over the Post button footer
+    await postBtn.click({ force: true });
 
-    await dialog.waitFor({ state: "hidden", timeout: 10000 }).catch(async () => {
-      await page.waitForTimeout(4500);
-    });
+    const closedQuickly = await dialog
+      .waitFor({ state: "hidden", timeout: 4500 })
+      .then(() => true)
+      .catch(() => false);
+    if (!closedQuickly) {
+      await postBtn
+        .evaluate((el) => {
+          (el as HTMLElement).click();
+        })
+        .catch(() => {});
+      await dialog.waitFor({ state: "hidden", timeout: 8000 }).catch(async () => {
+        await page.waitForTimeout(3500);
+      });
+    }
     await finishPlatformTab(context, page);
     void syncSessionsFromContext();
 
@@ -255,13 +272,42 @@ export async function publishLinkedInBrowser(opts: {
     };
   }
 
-  const dialog = page
-    .locator('[role="dialog"], .artdeco-modal')
+  const editorLocator = page
+    .locator(
+      '.ql-editor[contenteditable="true"], [role="dialog"] [role="textbox"][contenteditable="true"], .artdeco-modal [role="textbox"][contenteditable="true"], .share-creation-state [contenteditable="true"], [role="textbox"][contenteditable="true"]'
+    )
+    .first();
+
+  let editorReady = await editorLocator
+    .waitFor({ state: "visible", timeout: 8000 })
+    .then(() => true)
+    .catch(() => false);
+
+  if (!editorReady) {
+    // Retry clicking Start a post in case the first click only opened a menu or finished hydrating
+    await tryOpenComposer();
+    await page.waitForTimeout(800);
+    editorReady = await editorLocator
+      .waitFor({ state: "visible", timeout: 10000 })
+      .then(() => true)
+      .catch(() => false);
+  }
+
+  if (!editorReady) {
+    return {
+      ok: false,
+      status: "manual_assist",
+      message: `Opened LinkedIn (${page.url()}), but the post editor did not appear. Click 'Start a post' manually and retry.`
+    };
+  }
+
+  const dialogCandidate = page
+    .locator('[role="dialog"], .artdeco-modal, .share-creation-state')
     .filter({
       has: page.locator('.ql-editor[contenteditable="true"], [role="textbox"][contenteditable="true"]')
     })
     .last();
-  await dialog.waitFor({ state: "visible", timeout: 12000 });
+  const dialog = (await dialogCandidate.count()) > 0 ? dialogCandidate : page.locator("body");
   await page.waitForTimeout(500);
 
   let mediaAttached = false;
@@ -422,24 +468,66 @@ export async function publishInstagramBrowser(opts: {
     };
   }
 
-  // Dismiss "Save your login info?" or "Turn on Notifications" prompts if shown
-  for (let i = 0; i < 2; i++) {
-    const notNow = page
-      .locator('button:text-is("Not now"), button:text-is("Not Now"), [role="button"]:text-is("Not now")')
-      .first();
-    if ((await notNow.count()) > 0 && (await notNow.isVisible().catch(() => false))) {
-      await notNow.click().catch(() => {});
-      await page.waitForTimeout(800);
+  // Dismiss cookie banners, "Save your login info?", or "Turn on Notifications" prompts if shown
+  for (let i = 0; i < 3; i++) {
+    const dismissSelectors = [
+      'button:text-is("Allow all cookies")',
+      'button:text-is("Decline optional cookies")',
+      'button:text-is("Not now")',
+      'button:text-is("Not Now")',
+      '[role="button"]:text-is("Not now")',
+      'button:text-is("Dismiss")'
+    ];
+    let clickedAny = false;
+    for (const sel of dismissSelectors) {
+      const btn = page.locator(sel).first();
+      if ((await btn.count()) > 0 && (await btn.isVisible().catch(() => false))) {
+        await btn.click().catch(() => {});
+        await page.waitForTimeout(700);
+        clickedAny = true;
+      }
     }
+    if (!clickedAny) break;
   }
 
-  const createBtn = page
-    .locator(
-      'a:has(svg[aria-label="New post"]), svg[aria-label="New post"], a:has-text("Create"), span:text-is("Create")'
-    )
-    .first();
-  await createBtn.waitFor({ state: "visible", timeout: 12000 });
-  await createBtn.click();
+  // Find the first VISIBLE Create / New post button (avoid .first() matching hidden duplicates)
+  const createSelectors = [
+    'svg[aria-label="New post"]',
+    'svg[aria-label="Create"]',
+    '[aria-label="New post"]',
+    '[aria-label="Create"]',
+    'a:has(svg[aria-label="New post"])',
+    'a:has-text("Create")',
+    'div[role="button"]:has-text("Create")',
+    'span:text-is("Create")'
+  ];
+
+  let clickedCreate = false;
+  for (let attempt = 0; attempt < 12 && !clickedCreate; attempt++) {
+    for (const sel of createSelectors) {
+      const loc = page.locator(sel);
+      const count = await loc.count().catch(() => 0);
+      for (let idx = 0; idx < count; idx++) {
+        const el = loc.nth(idx);
+        if (await el.isVisible().catch(() => false)) {
+          await el.scrollIntoViewIfNeeded().catch(() => {});
+          await el.click({ force: true }).catch(() => {});
+          clickedCreate = true;
+          break;
+        }
+      }
+      if (clickedCreate) break;
+    }
+    if (!clickedCreate) await page.waitForTimeout(1000);
+  }
+
+  if (!clickedCreate) {
+    return {
+      ok: false,
+      status: "manual_assist",
+      error: `Could not locate visible Create / New post button on Instagram (${page.url()}).`
+    };
+  }
   await page.waitForTimeout(1000);
 
   const postOption = page.locator('[role="menuitem"]:has-text("Post"), span:text-is("Post"), a:has-text("Post")').first();
