@@ -342,7 +342,7 @@ export async function publishLinkedInBrowser(opts: {
       for (let step = 0; step < 2; step++) {
         const nextBtn = page
           .locator(
-            '[role="dialog"] button:has-text("Next"), .artdeco-modal button:has-text("Next"), [role="dialog"] button:has-text("Done"), .artdeco-modal button:has-text("Done")'
+            '[role="dialog"] button:has-text("Next"), .artdeco-modal button:has-text("Next"), [role="dialog"] button:has-text("Done"), .artdeco-modal button:has-text("Done"), button:text-is("Next"), button:text-is("Done")'
           )
           .last();
         try {
@@ -362,24 +362,25 @@ export async function publishLinkedInBrowser(opts: {
 
   const textbox = page
     .locator(
-      '[role="dialog"] .ql-editor[contenteditable="true"], .artdeco-modal .ql-editor[contenteditable="true"], [role="dialog"] [role="textbox"][contenteditable="true"], .artdeco-modal [role="textbox"][contenteditable="true"]'
+      '[role="dialog"] .ql-editor[contenteditable="true"], .artdeco-modal .ql-editor[contenteditable="true"], [role="dialog"] [role="textbox"][contenteditable="true"], .artdeco-modal [role="textbox"][contenteditable="true"], .share-creation-state [contenteditable="true"], .ql-editor[contenteditable="true"], [role="textbox"][contenteditable="true"]'
     )
     .first();
   await textbox.waitFor({ state: "visible", timeout: 15000 });
   await textbox.click();
   await page.waitForTimeout(250);
-  await textbox.fill(textToPost).catch(() => {});
+  await page.keyboard.insertText(textToPost);
+  await page.waitForTimeout(300);
   const currentText = ((await textbox.innerText().catch(() => "")) || "").trim();
   if (!currentText) {
     await textbox.click();
-    await page.keyboard.insertText(textToPost);
+    await textbox.fill(textToPost).catch(() => {});
   }
   await page.waitForTimeout(400);
 
   if (autoSubmit) {
     const postBtn = page
       .locator(
-        '[role="dialog"] button.share-actions__primary-action, .artdeco-modal button.share-actions__primary-action, [role="dialog"] button:text-is("Post"), .artdeco-modal button:text-is("Post"), [role="dialog"] button[aria-label="Post"], .artdeco-modal button[aria-label="Post"]'
+        '[role="dialog"] button.share-actions__primary-action, .artdeco-modal button.share-actions__primary-action, button.share-actions__primary-action, [role="dialog"] button:text-is("Post"), .artdeco-modal button:text-is("Post"), [role="dialog"] button[aria-label="Post"], .artdeco-modal button[aria-label="Post"], button:text-is("Post")'
       )
       .last();
     await postBtn.waitFor({ state: "visible", timeout: 10000 });
@@ -387,11 +388,9 @@ export async function publishLinkedInBrowser(opts: {
       if (!(await postBtn.isDisabled().catch(() => false))) break;
       await page.waitForTimeout(500);
     }
-    await postBtn.click();
+    await postBtn.click({ force: true });
 
-    await page
-      .locator('[role="dialog"] .ql-editor[contenteditable="true"]')
-      .first()
+    await textbox
       .waitFor({ state: "hidden", timeout: 10000 })
       .catch(async () => {
         await page.waitForTimeout(4500);
@@ -490,8 +489,11 @@ export async function publishInstagramBrowser(opts: {
     if (!clickedAny) break;
   }
 
-  // Find the first VISIBLE Create / New post button (avoid .first() matching hidden duplicates)
+  // Find the first VISIBLE Create / New post / Post icon button (Instagram 2026 uses svg[aria-label="Post"])
   const createSelectors = [
+    'a:has(svg[aria-label="Post"])',
+    'div[role="button"]:has(svg[aria-label="Post"])',
+    'svg[aria-label="Post"]',
     'svg[aria-label="New post"]',
     'svg[aria-label="Create"]',
     '[aria-label="New post"]',
