@@ -339,22 +339,38 @@ export async function publishLinkedInBrowser(opts: {
       await page.waitForTimeout(2200);
     }
     if (mediaAttached) {
-      for (let step = 0; step < 2; step++) {
+      // Wait for LinkedIn's Image Preview dialog (<dialog open data-testid="dialog">) and click Next / Done
+      for (let step = 0; step < 3; step++) {
         const nextBtn = page
           .locator(
-            '[role="dialog"] button:has-text("Next"), .artdeco-modal button:has-text("Next"), [role="dialog"] button:has-text("Done"), .artdeco-modal button:has-text("Done"), button:text-is("Next"), button:text-is("Done")'
+            'dialog[open] button:has-text("Next"), dialog[open] button:has-text("Done"), [role="dialog"] button:has-text("Next"), .artdeco-modal button:has-text("Next"), [role="dialog"] button:has-text("Done"), .artdeco-modal button:has-text("Done"), button:text-is("Next"), button:text-is("Done")'
           )
           .last();
         try {
-          await nextBtn.waitFor({ state: "visible", timeout: 7000 });
+          await nextBtn.waitFor({ state: "visible", timeout: 6000 });
           for (let w = 0; w < 15; w++) {
             if (!(await nextBtn.isDisabled().catch(() => false))) break;
-            await page.waitForTimeout(800);
+            await page.waitForTimeout(700);
           }
-          await nextBtn.click();
+          await nextBtn.click({ force: true });
           await page.waitForTimeout(1200);
         } catch {
           break;
+        }
+      }
+      // If the Image Preview dialog is still open without Next/Done, close it only if it's purely the preview overlay
+      const imgPreviewOpen = await page
+        .locator('dialog[open] img[alt="Image Preview"]')
+        .first()
+        .isVisible()
+        .catch(() => false);
+      if (imgPreviewOpen) {
+        const doneOrNext = page
+          .locator('dialog[open] button:has-text("Done"), dialog[open] button:has-text("Next"), dialog[open] button:has-text("Save")')
+          .last();
+        if ((await doneOrNext.count()) > 0 && (await doneOrNext.isVisible().catch(() => false))) {
+          await doneOrNext.click({ force: true }).catch(() => {});
+          await page.waitForTimeout(1000);
         }
       }
     }
@@ -362,25 +378,31 @@ export async function publishLinkedInBrowser(opts: {
 
   const textbox = page
     .locator(
-      '[role="dialog"] .ql-editor[contenteditable="true"], .artdeco-modal .ql-editor[contenteditable="true"], [role="dialog"] [role="textbox"][contenteditable="true"], .artdeco-modal [role="textbox"][contenteditable="true"], .share-creation-state [contenteditable="true"], .ql-editor[contenteditable="true"], [role="textbox"][contenteditable="true"]'
+      '[componentkey="ShareBox_textEditor"], .ProseMirror[contenteditable="true"], [role="dialog"] .ql-editor[contenteditable="true"], .artdeco-modal .ql-editor[contenteditable="true"], [role="dialog"] [role="textbox"][contenteditable="true"], .artdeco-modal [role="textbox"][contenteditable="true"], .share-creation-state [contenteditable="true"], .ql-editor[contenteditable="true"], [role="textbox"][contenteditable="true"]'
     )
     .first();
   await textbox.waitFor({ state: "visible", timeout: 15000 });
-  await textbox.click();
+  await textbox.click({ force: true }).catch(async () => {
+    await textbox.focus().catch(() => {});
+  });
   await page.waitForTimeout(250);
   await page.keyboard.insertText(textToPost);
   await page.waitForTimeout(300);
   const currentText = ((await textbox.innerText().catch(() => "")) || "").trim();
   if (!currentText) {
-    await textbox.click();
-    await textbox.fill(textToPost).catch(() => {});
+    await textbox.focus().catch(() => {});
+    await page.keyboard.insertText(textToPost);
+    await page.waitForTimeout(200);
+    if (!((await textbox.innerText().catch(() => "")) || "").trim()) {
+      await textbox.fill(textToPost).catch(() => {});
+    }
   }
   await page.waitForTimeout(400);
 
   if (autoSubmit) {
     const postBtn = page
       .locator(
-        '[role="dialog"] button.share-actions__primary-action, .artdeco-modal button.share-actions__primary-action, button.share-actions__primary-action, [role="dialog"] button:text-is("Post"), .artdeco-modal button:text-is("Post"), [role="dialog"] button[aria-label="Post"], .artdeco-modal button[aria-label="Post"], button:text-is("Post")'
+        'dialog[open] button:text-is("Post"), [role="dialog"] button.share-actions__primary-action, .artdeco-modal button.share-actions__primary-action, button.share-actions__primary-action, [role="dialog"] button:text-is("Post"), .artdeco-modal button:text-is("Post"), [role="dialog"] button[aria-label="Post"], .artdeco-modal button[aria-label="Post"], button:text-is("Post")'
       )
       .last();
     await postBtn.waitFor({ state: "visible", timeout: 10000 });
