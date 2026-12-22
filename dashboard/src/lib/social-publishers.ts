@@ -400,17 +400,62 @@ export async function publishLinkedInBrowser(opts: {
   await page.waitForTimeout(400);
 
   if (autoSubmit) {
-    const postBtn = page
-      .locator(
-        'dialog[open] button:text-is("Post"), [role="dialog"] button.share-actions__primary-action, .artdeco-modal button.share-actions__primary-action, button.share-actions__primary-action, [role="dialog"] button:text-is("Post"), .artdeco-modal button:text-is("Post"), [role="dialog"] button[aria-label="Post"], .artdeco-modal button[aria-label="Post"], button:text-is("Post")'
-      )
-      .last();
-    await postBtn.waitFor({ state: "visible", timeout: 10000 });
-    for (let w = 0; w < 10; w++) {
-      if (!(await postBtn.isDisabled().catch(() => false))) break;
-      await page.waitForTimeout(500);
+    const postBtnSelectors = [
+      'dialog[open] button:has-text("Post")',
+      'dialog[open] [role="button"]:has-text("Post")',
+      'dialog[open] button[type="submit"]',
+      '[role="dialog"] button.share-actions__primary-action',
+      '.artdeco-modal button.share-actions__primary-action',
+      'button.share-actions__primary-action',
+      '[role="dialog"] button:has-text("Post")',
+      '.artdeco-modal button:has-text("Post")',
+      'button[aria-label="Post"]',
+      'button:text-is("Post")',
+      'button:has-text("Post")'
+    ];
+
+    let clickedPost = false;
+    for (let attempt = 0; attempt < 12 && !clickedPost; attempt++) {
+      for (const sel of postBtnSelectors) {
+        const loc = page.locator(sel);
+        const count = await loc.count().catch(() => 0);
+        for (let idx = count - 1; idx >= 0; idx--) {
+          const btn = loc.nth(idx);
+          if (!(await btn.isVisible().catch(() => false))) continue;
+          const label = ((await btn.innerText().catch(() => "")) || "").trim();
+          const aria = ((await btn.getAttribute("aria-label").catch(() => "")) || "").trim();
+          const isPostAction =
+            /^post$/i.test(label) ||
+            /^post$/i.test(aria) ||
+            sel.includes("share-actions__primary-action") ||
+            sel.includes('type="submit"');
+          if (!isPostAction) continue;
+
+          if (await btn.isDisabled().catch(() => false)) {
+            await page.waitForTimeout(500);
+            continue;
+          }
+
+          await btn.scrollIntoViewIfNeeded().catch(() => {});
+          await btn.click({ force: true }).catch(async () => {
+            await btn.evaluate((el) => (el as HTMLElement).click()).catch(() => {});
+          });
+          clickedPost = true;
+          break;
+        }
+        if (clickedPost) break;
+      }
+      if (!clickedPost) await page.waitForTimeout(800);
     }
-    await postBtn.click({ force: true });
+
+    if (!clickedPost) {
+      return {
+        ok: false,
+        status: "manual_assist",
+        mediaAttached,
+        message: "LinkedIn draft filled, but could not locate an enabled visible Post button. Click Post manually in Chrome."
+      };
+    }
 
     await textbox
       .waitFor({ state: "hidden", timeout: 10000 })
