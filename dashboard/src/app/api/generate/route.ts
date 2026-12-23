@@ -4,6 +4,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { getRuntimeEnv } from "@/lib/env";
 import { callGeminiJson } from "@/lib/gemini";
 import { getUploadsRoot } from "@/lib/paths";
+import { fetchAllStoreDetails } from "@/lib/store-details";
 import { QueueItem, readDb, writeDb } from "@/lib/store";
 
 interface GeneratedPosts {
@@ -75,17 +76,39 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "App not found" }, { status: 404 });
   }
 
+  // First fetch live Google Play Store & Apple App Store listing content so posts reflect the real app
+  const storeData = await fetchAllStoreDetails({
+    iosUrl: app.links.ios,
+    androidUrl: app.links.android,
+    appName: app.name,
+    studio: app.studio
+  });
+
+  const storeContext = storeData.summaryText
+    ? `\nLIVE STORE LISTING DETAILS (READ CAREFULLY — BASE ALL CLAIMS ON THESE FACTS):\n${storeData.summaryText}\n`
+    : "\nNo live store listing content could be retrieved; rely on the configured app details below.\n";
+
   const systemPrompt =
-    `You are a growth strategist and real human founder at ${app.studio} promoting "${app.name}" (${app.genre}).\n` +
-    `STEP 1 (INTERNAL MARKET ANALYSIS): Analyze the target market for "${app.name}" using its selling points (${app.selling_points.join(" | ")}) and search intent (${(app.discovery_keywords || []).join(", ")}). Identify the exact pain points, audience desires, and high-reach organic hooks that make real users stop scrolling, save, and share.\n` +
-    `STEP 2 (CREATE ${count} HUMAN POSTS): Write ${count} distinct, high-reach posts tailored to different market angles (e.g., pain-point relief, founder story, real-world use case, contrarian insight, community question) that feel 100% written by a human.\n` +
+    `You are the actual developer/founder at ${app.studio} marketing your own product "${app.name}" (${app.genre}).\n` +
+    `Write in an authentic first-person developer voice ("we built", "I made", "in our latest update") — like a real indie studio talking directly to players/users, NOT like a generic ad agency or AI.\n` +
+    `STEP 1 (STUDY THE PRODUCT & STORE LISTINGS): Read the live Google Play Store and Apple App Store descriptions, features, release notes, rating, and pricing provided in the prompt. Identify what makes "${app.name}" genuinely stand out (real features, mechanics, modes, updates, offline/free status) and never invent features that aren't in the store listing or configured selling points.\n` +
+    `STEP 2 (CREATE ${count} DISTINCT DEVELOPER MARKETING POSTS): Write ${count} unique, engaging posts covering different angles grounded in the real store content (e.g., why we built it, standout gameplay/feature spotlight, recent update/what's new, real player value/pain-point solved, community invitation/challenge).\n` +
     `RULES:\n` +
     `- Strictly NO AI clichés ("Dive into", "Embark on", "Unleash", "Revolutionize", "Seamless", "Game-changer", "Elevate", "Unlock").\n` +
-    `- No bulleted ad-agency lists. Write clean, well-aligned short paragraphs (2–4 sentences) with a scroll-stopping human hook.\n` +
-    `- End cleanly with a natural call-to-try (links will be appended cleanly) and 2–3 high-reach hashtags (${app.hashtags.slice(0, 3).join(" ")}).\n` +
-    `Return ONLY valid JSON: {"posts":[{"angle":"Market Angle","hook":"Scroll-stopping 1-line hook","body":"Cleanly aligned post body"}]}.`;
+    `- Sound genuinely human: conversational, proud of the craft, direct, well-spaced short paragraphs (2–4 sentences each) with a strong opening hook.\n` +
+    `- Include specific real details pulled directly from the Play Store / App Store listing.\n` +
+    `- End naturally with a casual invite to try it (store links will be appended automatically) and 2–3 relevant hashtags (${app.hashtags.slice(0, 3).join(" ")}).\n` +
+    `Return ONLY valid JSON: {"posts":[{"angle":"Marketing Angle","hook":"Scroll-stopping 1-line hook","body":"Cleanly aligned developer post body"}]}.`;
 
-  const userPrompt = `iOS: ${app.links.ios || "none"}\nAndroid: ${app.links.android || "none"}\nTrailer: ${app.links.trailer || "none"}`;
+  const userPrompt =
+    `App Name: ${app.name}\n` +
+    `Studio: ${app.studio}\n` +
+    `Genre: ${app.genre}\n` +
+    `Configured Selling Points: ${(app.selling_points || []).join(" | ") || "none"}\n` +
+    `iOS URL: ${app.links.ios || "none"}\n` +
+    `Android URL: ${app.links.android || "none"}\n` +
+    `Trailer URL: ${app.links.trailer || "none"}\n` +
+    storeContext;
   const ai = await callGeminiJson<GeneratedPosts>(systemPrompt, userPrompt);
   if (!ai.data?.posts?.length) {
     return NextResponse.json(
@@ -186,6 +209,7 @@ export async function POST(req: NextRequest) {
   return NextResponse.json({
     mode: ai.mode,
     warning: ai.error,
+    store_sources: storeData.listings.map((l) => l.source),
     added_count: added.length,
     items: added
   });

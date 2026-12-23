@@ -175,7 +175,11 @@ export default function DashboardPage() {
     }
 
     const count = res.added_count || 0;
-    setBanner(`Generated ${count} posts with Gemini.`);
+    const sources: string[] = Array.isArray(res.store_sources) ? res.store_sources : [];
+    const sourceNote = sources.length
+      ? ` (read ${sources.map((s) => (s === "playstore" ? "Google Play" : "App Store")).join(" & ")})`
+      : "";
+    setBanner(`Generated ${count} posts with Gemini${sourceNote}.`);
     await refreshAll();
   }
 
